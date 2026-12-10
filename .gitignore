@@ -1,0 +1,20 @@
+# Python environments and caches
+.venv*/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# macOS / Office junk
+.DS_Store
+._*
+~$*
+
+# Large prediction arrays (254 MB each, over GitHub's 100 MB limit)
+*.npy
+
+# Raw / cached data lives on the external drive, not in git
+*.tar
+*.tar.gz
+cache_v2/
+extracted/

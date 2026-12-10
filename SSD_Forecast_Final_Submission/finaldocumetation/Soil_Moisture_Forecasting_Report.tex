@@ -1,0 +1,639 @@
+\documentclass[11pt,letterpaper]{article}
+
+% ================================================================ packages
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{makecell}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf,labelsep=colon]{caption}
+\usepackage[section]{placeins}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{url}
+\Urlmuskip=0mu plus 1mu
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\cftfignumwidth}{2.6em}
+\setlength{\cfttabnumwidth}{2.6em}
+\titleformat{\section}{\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{1em}{}
+\pagestyle{plain}
+
+% ================================================================ shorthands
+\newcommand{\mm}{m$^3$/m$^3$}
+\newcommand{\fig}[5]{%
+  \begin{figure}[!htbp]\centering
+  \includegraphics[width=#2\linewidth]{#1}
+  \caption[#3]{\textbf{#3} #4}\label{#5}
+  \end{figure}}
+
+\hypersetup{pdftitle={Short-Range Forecasting of Surface Soil Moisture and Wilting-Stress Onset over the Contiguous United States},
+  pdfauthor={}, pdfcreator={}, pdfproducer={}, pdfsubject={}, pdfkeywords={}}
+\pdfinfoomitdate=1
+\pdftrailerid{}
+
+\begin{document}
+
+% ================================================================ title page
+\begin{titlepage}
+\centering
+\vspace*{1.2cm}
+{\LARGE\bfseries Short-Range Forecasting of Surface Soil Moisture\\[4pt] and Wilting-Stress Onset over the\\[4pt] Contiguous United States\par}
+\vspace{0.6cm}
+{\large A machine learning benchmark on the USGS 1 km, 3-hourly STF-SSM product for 2019\par}
+\vspace{1.4cm}
+{\large Dataset: USGS STF-SSM, January to December 2019\par}
+\vspace{0.35cm}
+{\large Coverage: Contiguous United States (CONUS)\par}
+\vspace{0.35cm}
+{\large Spatial resolution: 1 km $\times$ 1 km (EPSG:5070, Albers Equal Area), analysed at 4 km\par}
+\vspace{0.35cm}
+{\large Temporal resolution: 3-hourly (8 fields per day), analysed as daily means\par}
+\vspace{1.3cm}
+{\large Project: Geospatial AI for Soil Stress Dynamics\par}
+\vspace{1.3cm}
+{\large Submission Date: November 2026\par}
+\vspace{1.3cm}
+{\normalsize Stress thresholds (volumetric SSM)\par}
+\vspace{0.2cm}
+\begin{tabular}{ll}
+Wilting stress & below 0.10 \mm\\
+Optimal (lower) & 0.15 \mm\\
+Optimal (upper) & 0.35 \mm\\
+Saturation stress & above 0.45 \mm\\
+\end{tabular}
+\vfill
+\end{titlepage}
+
+% ================================================================ abstract
+\begin{abstract}
+\noindent Surface soil moisture decides when crops slip into water stress, yet the products used to monitor it describe today and not next week. This project tests whether the recent history of a 4 km grid cell is enough to forecast its surface soil moisture (SSM) 1, 3 and 7 days ahead, and in particular to anticipate the onset of wilting stress, taken here as volumetric water content below 0.10~\mm.
+
+All 2,920 GeoTIFFs of the USGS spatially and temporally fused SSM product (STF-SSM, 1 km, 3-hourly) for 2019 were checked, cleaned and reduced to an analysis-ready 4 km daily cube. The files carry no no-data tag and store everything outside CONUS land as exactly 0.0, which is 41.3 percent of every grid. Read naively, those zeros count as soil below the wilting point: in the mid-January field the wilting share falls from 44 to 5 percent once they are masked, and mean SSM is underestimated by about 40 percent in every month without the mask. An exploratory analysis of the cleaned cube then set the design of the forecasting task. Anomalies keep most of their memory beyond 45 days, the fast component decays within about 3 days, cells revert towards their own mean, and anomaly correlation falls to about 0.5 at 230 km.
+
+Six forecasters were compared on identical days and cells: persistence, damped persistence, gradient boosting, a pixel LSTM, a U-Net CNN and a ConvLSTM. Training and testing were separated in time (test months November to December) and in space (20 percent of 256 km blocks withheld behind a 52 km buffer). Gradient boosting cut squared error relative to persistence by 10.7, 12.8 and 11.8 percent at 1, 3 and 7 days, with 95 percent block-bootstrap intervals above zero at every lead time; the LSTM reached similar averages. Under five-fold spatial block cross-validation, only gradient boosting beat persistence in every fold (12.5 $\pm$ 2.3 percent at 7 days). The two spatial networks found wilting onset most often (ConvLSTM F1 0.39 against 0.24 for gradient boosting) but carried a drying bias learned from a training year dominated by dry-down. A season-balanced split removed most of that bias and lifted all four learned models to 14 to 19 percent skill at 7 days. Recovery after rainfall stayed the weakest case for every model, which points to precipitation forecasts as the most direct next input.
+
+\medskip
+\noindent\textbf{Keywords:} soil moisture forecasting; wilting stress; STF-SSM; data cleaning; gradient boosting; LSTM; ConvLSTM; spatial cross-validation; precision agriculture
+\end{abstract}
+
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+
+% ================================================================ 1
+\section{Introduction}
+Water in the top few centimetres of soil governs germination, early root growth and the timing of irrigation, which is why it sits at the centre of most precision agriculture decision rules [4], [5]. Remote sensing now maps it routinely. The Soil Moisture Active Passive mission delivers surface retrievals at 9 to 36 km [2], and fusion products push the grid down to 1 km at 3-hour intervals over the contiguous United States (CONUS) [1]. What these products give, though, is a description of the present. An irrigation schedule or a drought advisory needs the opposite: an estimate of where the soil is heading over the coming days.
+
+The obvious forecast is that nothing changes. Soil moisture behaves like red noise, with anomalies that decay slowly through evaporation and drainage and reset abruptly when rain falls [6], so the persistence forecast is hard to beat over a few days. Any model worth deploying has to show that it does better than this baseline, by a measurable margin and on data it has never seen. Earlier stages of this project characterised soil stress across CONUS descriptively for January to September 2019. The work reported here extends that record to the full year, cleans it, and turns it into a forecasting problem with a narrow question: with soil moisture as the only dynamic input, how much can machine learning add to persistence at lead times of 1, 3 and 7 days, and can it warn of wilting-stress onset before it happens?
+
+The report makes five contributions. It documents how the raw archive was checked and cleaned, including a no-data encoding that silently inflates wilting statistics. It uses an exploratory analysis of the cleaned data to justify every input variable, the input window, the lead times and the size of the spatial validation blocks. It defines a forecasting benchmark with leakage controls in both time and space. It compares two reference forecasts, two pixel-level learners and two spatial deep networks on identical cells and days, scoring continuous error and stress-event detection with bootstrap uncertainty. Finally, it repeats the comparison under a five-fold spatial cross-validation and a season-balanced split, which separates real skill from artefacts of one held-out region or season. Figure~\ref{fig:workflow} summarises the workflow.
+
+\fig{workflow.png}{1.0}{The study runs in three stages: data preparation, modelling and evaluation.}{Raw 3-hourly GeoTIFFs are checked, cleaned and reduced to a 4 km daily cube; exploratory analysis of that cube fixes the forecast task; six forecasters are trained under temporal and spatial separation; and the main result is re-tested under two alternative validation designs.}{fig:workflow}
+
+Section~2 reviews related work. Section~3 describes the dataset. Section~4 covers data preparation and cleaning, and Section~5 the exploratory analysis and the choice of variables. Sections~6 to 9 define the task, the experimental design, the models and the metrics. Section~10 presents results, Section~11 discusses them together with the limitations of the study, and Section~12 concludes.
+
+% ================================================================ 2
+\section{Background and related work}
+\subsection{Satellite soil moisture products}
+Passive microwave missions measure the top 5 cm of soil directly but coarsely. SMAP, launched in 2015, retrieves surface moisture at roughly 36 km, with enhanced and model-assimilated products at 9 km [2]. Ground validation of SMAP and AMSR2 over the United States found that agreement with in-situ probes varies considerably from region to region [20]. The STF-SSM product used here was produced by Yang, Yang and Ochsner for the USGS. It fuses the SMAP Level 4 surface product (9 km, 3-hourly) with the Crop Condition and Soil Moisture Analytics dataset (1 km, daily) through a virtual image-pair spatio-temporal fusion method, giving a gap-free 1 km field every three hours from 2015 to 2023. Against in-situ stations the producers report mean correlation coefficients of 0.716 at the daily scale and 0.689 at the 3-hour scale [1].
+
+\subsection{Machine learning for soil moisture prediction}
+Gradient-boosted trees remain strong, inexpensive baselines for tabular environmental prediction [7], [8]. Recurrent networks, the LSTM in particular [9], are the usual choice for single-site time series, while encoder-decoder convolutional networks such as the U-Net [10] and convolutional LSTMs [11] add spatial context. Pan, Xu and Chen found that a hybrid of graph networks and ConvLSTM outperformed pixel-wise models for multi-step soil moisture forecasting [12]. Pellicer-Valero and colleagues forecast Earth-surface response during compound heat and drought events with a ConvLSTM and examined drivers with explainable AI [13]. Benchmark cubes such as DeepExtremeCubes package satellite and reanalysis variables around extreme events for this kind of work [19], and geostatistical work at farm scale has interpolated soil water jointly in three dimensions and time [21].
+
+\subsection{Validating spatio-temporal models}
+Soil moisture is autocorrelated in both space and time, so random train and test splits leak information between neighbouring cells and adjacent days. Roberts and colleagues showed that such splits inflate apparent accuracy and recommended blocked cross-validation with buffers [14]. In forecasting, the convention is to report skill relative to a reference such as persistence or climatology through the mean squared error skill score [16]. For soil moisture specifically, the unbiased RMSE is preferred where products carry systematic offsets [3]. Because daily errors are themselves autocorrelated, uncertainty intervals need resampling schemes that keep that structure, such as the moving-block bootstrap [15]. This study follows all four practices.
+
+% ================================================================ 3
+\section{Dataset}
+\subsection{Dataset properties}
+All 2,920 files for 2019 were used. Table~\ref{tab:data} lists the properties as found in the files themselves, which differ in two places from what a reader might assume: the values are 64-bit floats, and missing data is not marked as NaN.
+
+\begin{table}[!htbp]\centering
+\caption{USGS STF-SSM dataset properties, as verified from the 2019 files.}\label{tab:data}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.28\linewidth}X}
+\toprule
+Property & Value\\
+\midrule
+Full name & USGS Spatially and Temporally Fused Surface Soil Moisture (STF-SSM)\\
+Producer and reference & Yang, Yang and Ochsner, USGS data release, 2025, doi:10.5066/P13CCN69 [1]\\
+Fused inputs & SMAP L4 surface soil moisture (9 km, 3-hourly) and Crop-CASMA (1 km, daily)\\
+Variable & Surface soil moisture, 0 to 5 cm depth, volumetric fraction (\mm)\\
+Temporal resolution & 3-hourly, 8 fields per day\\
+UTC observation times & 01:30, 04:30, 07:30, 10:30, 13:30, 16:30, 19:30, 22:30\\
+Spatial resolution & 1 km $\times$ 1 km\\
+Projection & EPSG:5070, NAD83 / Conus Albers Equal Area\\
+Raster dimensions & 2,854 rows $\times$ 4,611 columns (13,159,794 cells)\\
+Period used & 1 January to 31 December 2019; 2,920 files, about 157 GB extracted\\
+Fields per month & 224 (February) to 248 (31-day months)\\
+File format & GeoTIFF, float64, no no-data tag; cells outside CONUS land stored as 0.0\\
+Valid range & greater than 0 and at most 0.6 \mm\ (product cap)\\
+File naming & \texttt{VIP\_1km\_YYYYMMDDTHHMM.tif}\\
+Reported accuracy & Correlation with in-situ stations 0.716 (daily) and 0.689 (3-hourly) [1]\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Stress regime thresholds}
+Five regimes were defined in earlier project stages from agronomic conventions (Table~\ref{tab:regimes}). They are texture-independent approximations suited to continental analysis. The actual wilting point of a soil depends on its texture and the crop, from roughly 0.05 \mm\ in sand to above 0.20 \mm\ in clay [22], so 0.10 \mm\ is best read as a fixed operational threshold rather than a physiological one. Arid cells that sit below it all year are deserts behaving normally, not crops under stress. The forecasting experiments use only the 0.10 \mm\ wilting threshold.
+
+\begin{table}[!htbp]\centering
+\caption{Soil water regimes used in the project (volumetric SSM).}\label{tab:regimes}
+\begin{tabular}{lll}
+\toprule
+Regime & SSM range (\mm) & Agronomic meaning\\
+\midrule
+Wilting stress & below 0.10 & Stomatal closure; yield loss if sustained\\
+Sub-optimal dry & 0.10 to 0.15 & Partial stomatal closure, reduced growth\\
+Optimal & 0.15 to 0.35 & Unrestricted transpiration\\
+Sub-optimal wet & 0.35 to 0.45 & Reduced aeration, onset of leaching risk\\
+Saturation stress & above 0.45 & Anaerobic root zone, nitrogen loss\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ================================================================ 4
+\section{Data preparation and cleaning}
+Before any model was built, the archive was checked file by file. This section follows the order of the checks: is the archive complete, how is missing data encoded, what range do valid values take, and how much is lost by aggregating in time and in space. Each step is reproduced by the notebook \texttt{01b\_data\_analysis}.
+
+\subsection{Archive completeness}
+Every day of 2019 has all eight 3-hourly files, 2,920 in total (Figure~\ref{fig:A01}). The number of valid land pixels per field ranged from 7,727,194 to 7,727,239, so no field lost more than 45 of its 7.7 million land cells. In practice the archive is complete, and no gap filling was needed.
+
+\fig{A01_archive_completeness.png}{0.85}{All 365 days of 2019 have the full set of eight 3-hourly files.}{Each row is a month and each column a day; dark green means eight files. White cells are calendar days that do not exist, not missing data.}{fig:A01}
+
+\subsection{How missing data is encoded}
+The GeoTIFFs carry no no-data tag. Cells outside the land area, meaning ocean, the Great Lakes, Canada and Mexico, are stored as exactly 0.0. That is 5,432,555 of the 13,159,794 cells in every file (41.3 percent), and it shows up as a single tall spike at zero in the value histogram (Figure~\ref{fig:A02}).
+
+To separate ``not land'' from ``missing on land'', a 1 km cell was treated as land if it held a valid value in any of twelve monthly fields. All 5,432,555 zero cells lie outside that footprint, and no land cell was stored as 0.0 in the January field. The zeros are therefore a fixed outline of the product, not gaps in the land record.
+
+\fig{A02_nodata_encoding.png}{1.0}{Every zero in the archive lies outside the land footprint, and 41 percent of each file is that zero spike.}{Left: the 15 January 2019 13:30 UTC field, with valid SSM in blue and cells that are never valid in grey; no land cell (red) is stored as 0.0. Right: the value histogram on a log scale, with all cells (grey) and valid cells only (blue).}{fig:A02}
+
+The encoding matters because zero is below the wilting threshold. If the zeros are read as observations, every ocean or foreign cell counts as wilting soil. An early version of the processing pipeline in this project did exactly that. Figure~\ref{fig:A03} shows the size of the error on one field per month: the naive wilting share is 43 to 58 percent in every month, against 3 to 29 percent once the zeros are masked, and mean SSM is underestimated by about 40 percent throughout. In the mid-January field the wilting share drops from 44.3 to 5.1 percent. All values not strictly positive, and values above 1.0, are now masked before any statistic is computed.
+
+\fig{A03_naive_vs_corrected.png}{1.0}{Counting the zero cells as soil inflates the wilting share roughly tenfold in winter.}{Left: percentage of cells below 0.10 \mm\ on the 15th of each month at 13:30 UTC, naive (grey) and corrected (red). Right: mean SSM, naive and corrected.}{fig:A03}
+
+\subsection{Range of valid values}
+Valid values lie between just above 0 and 0.600 \mm, the cap imposed by the product. The distribution changes shape through the year (Figure~\ref{fig:A04}). In January most land sits in the optimal and sub-optimal wet ranges, with a median of 0.281 \mm. By July and October the mass has moved into the wilting and sub-optimal dry ranges, with medians of 0.193 and 0.177 \mm. Very few values pile up at the cap (at most 0.58 percent of cells in the four months shown, in April), so clipping at 0.6 has no practical effect on the wilting analysis.
+
+\fig{A04_value_distribution.png}{1.0}{Through the year the bulk of CONUS land moves from the wet side of the optimal range into the wilting range.}{Distribution of valid 1 km values for one field in January, April, July and October, drawn over the five soil water regimes.}{fig:A04}
+
+\subsection{Temporal aggregation: from 3-hourly to daily}
+Averaged over CONUS, the diurnal cycle has an amplitude of only 0.0041 \mm, peaking near 13:30 UTC (Figure~\ref{fig:A05}). The standard deviation of the day-to-day change at a 4 km cell is 0.0184 \mm, about four times larger. Daily means therefore keep the signal that matters for forecasting a few days ahead, remove sub-daily noise and cut the data volume eightfold. This agrees with the diurnal analysis in the earlier project stage, which found an amplitude of about 0.005 \mm.
+
+\fig{A05_diurnal_vs_daily.png}{1.0}{Day-to-day change is four times larger than the diurnal cycle, so daily means lose little.}{Left: CONUS mean SSM at each of the eight UTC times, averaged over 2019, with the spread across days shaded. Right: diurnal amplitude against the standard deviation of the 1-day change at 4 km cells.}{fig:A05}
+
+\subsection{Spatial aggregation: from 1 km to 4 km}
+A full year at 1 km does not fit in laptop memory, so the cube was built at 4 km by averaging 4 $\times$ 4 blocks. Over a 400 km window in the central Plains, the July mean field looks much the same at both resolutions (Figure~\ref{fig:A06}). Fine channels and field-scale patches are smoothed, but the large-scale pattern survives. Quantitatively, the mean standard deviation within a 4 km cell is 0.0114 \mm, against 0.0663 \mm\ between 4 km cells. Within-cell variation is thus 17 percent of between-cell variation, while memory use falls sixteenfold.
+
+\fig{A06_spatial_aggregation.png}{0.62}{Aggregating to 4 km keeps the large-scale pattern and removes only field-scale detail.}{July 2019 mean SSM over a 400 km window in the central Plains at 1 km (left) and 4 km (right), on the same colour scale (yellow 0, dark blue 0.45 \mm).}{fig:A06}
+
+\subsection{The 4 km daily cube}
+Each GeoTIFF was read once. The eight fields of a day were averaged per 1 km cell, and the daily maps were aggregated to 4 km, keeping a block only when at least half of its 16 cells were valid. Cells valid on at least half of the days form the land mask. The result is a cube of 365 days by 713 rows by 1,152 columns with 483,538 land cells, and coverage on land is complete on every day. The same pass wrote corrected 1 km daily and monthly statistics. The builder processes one file at a time with integer accumulators, holds peak memory near 200 MB per worker and resumes by month if interrupted. Figure~\ref{fig:qa} is the quality check run on the finished cube.
+
+\fig{qa_cube.png}{0.85}{The finished cube shows one smooth annual cycle with no gaps or jumps.}{CONUS land mean of daily 4 km SSM (top) and the fraction of 4 km land cells below 0.10 \mm\ (bottom), 2019.}{fig:qa}
+
+% ================================================================ 5
+\section{Exploratory analysis and choice of variables}
+The cleaned cube was explored with one aim: to decide what a forecast model should see and how it should be tested. Each subsection ends with the decision it led to.
+
+\subsection{Seasonal cycle and soil water regimes}
+The year has one clear cycle (Table~\ref{tab:monthly}, Figure~\ref{fig:problem}). Mean SSM holds near 0.27 to 0.28 \mm\ through March, dries steadily from May, bottoms out at 0.176 \mm\ in September and recovers through the autumn. The wilting share rises from about 7 percent in winter to 30 percent in August, while the optimal share stays between 45 and 57 percent all year (Figure~\ref{fig:A08}). Land leaving the wet regimes in summer passes through the optimal window on its way to the dry ones. The January to September values agree with the earlier descriptive analysis of the same product, whose monthly optimal shares were identical to one decimal place.
+
+\begin{table}[!htbp]\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\caption{Monthly CONUS land mean of daily SSM from the 4 km cube, (\mm), and the mean share of 1 km land in each regime, 2019 (percent).}\label{tab:monthly}
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+ & Jan & Feb & Mar & Apr & May & Jun & Jul & Aug & Sep & Oct & Nov & Dec\\
+\midrule
+Mean SSM & 0.273 & 0.278 & 0.282 & 0.271 & 0.266 & 0.235 & 0.200 & 0.180 & 0.176 & 0.194 & 0.219 & 0.248\\
+Wilting & 7.1 & 7.2 & 6.5 & 11.5 & 11.3 & 17.0 & 25.5 & 30.1 & 26.5 & 25.8 & 18.4 & 7.3\\
+Sub-optimal dry & 14.1 & 13.1 & 10.1 & 9.8 & 9.3 & 12.8 & 15.4 & 15.9 & 17.7 & 14.9 & 15.3 & 16.0\\
+Optimal & 46.8 & 45.3 & 49.0 & 47.6 & 51.4 & 50.6 & 47.9 & 47.6 & 50.9 & 49.3 & 51.4 & 56.7\\
+Sub-optimal wet & 26.6 & 28.9 & 29.0 & 24.7 & 21.8 & 16.0 & 9.6 & 5.6 & 3.9 & 8.1 & 12.5 & 17.2\\
+Saturation & 5.5 & 5.5 & 5.4 & 6.4 & 6.2 & 3.5 & 1.6 & 0.9 & 0.9 & 2.0 & 2.4 & 2.7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{fig1_problem.png}{1.0}{Wilting spreads from the arid Southwest into the Great Plains by August and contracts again by December.}{Top: corrected daily maps for 15 March, 15 August and 15 December 2019, with cells below 0.10 \mm\ in red. Bottom: CONUS land mean SSM and wilting fraction through 2019, with the fitting, validation and test periods shaded.}{fig:problem}
+
+\fig{A08_regime_fractions.png}{1.0}{The optimal share barely moves through the year; the wet regimes empty into the dry ones.}{Daily share of 1 km CONUS land in each of the five soil water regimes, 2019.}{fig:A08}
+
+\textit{Decision.} The shape of the year matters for the experiments. The months available for training under a forward-in-time split are mostly a dry-down, while the test months are a re-wetting. This mismatch is tested directly with a season-balanced split (Section~10.7).
+
+\subsection{Cell climatology}
+Cells differ far more from each other than any one cell changes in a week (Figure~\ref{fig:A07}). The median land cell has a mean of 0.233 \mm, a standard deviation of 0.052 \mm\ and a lag-1 anomaly autocorrelation of 0.942. Wilting is concentrated in the West: 46 percent of cells never wilt, and 13 percent spend more than half the year below 0.10 \mm. Variability is highest in the southern Plains and along the Pacific Northwest coast.
+
+\fig{A07_cell_climatology.png}{1.0}{The West wilts often and the East almost never, so the same anomaly means different things in different cells.}{Per-cell annual mean SSM, standard deviation of daily SSM, fraction of days below 0.10 \mm\ and lag-1 autocorrelation of daily anomalies at 4 km.}{fig:A07}
+
+\textit{Decision.} The cell mean, standard deviation, wilting frequency and lag-1 autocorrelation enter every model as static inputs, computed from the fitting months only. Without them a model cannot tell whether 0.12 \mm\ is a dry spell in Iowa or a wet week in Arizona.
+
+\subsection{Memory of soil moisture anomalies}
+Two kinds of memory coexist (Figure~\ref{fig:A09}). The anomaly from a cell's annual mean, which mixes the slow seasonal swing with fast weather-driven changes, keeps a median autocorrelation of 0.79 at 7 days and 0.64 at 21 days; its e-folding time is longer than 45 days. The fast component alone, taken as the anomaly from a 31-day running mean, decays much faster: 0.68 at 1 day, 0.20 at 3 days and slightly negative by 7 days, an e-folding time of about 3 days.
+
+\fig{A09_autocorrelation.png}{1.0}{Slow anomalies persist for more than 45 days, while the fast component is gone within about a week.}{Median autocorrelation across cells (interquartile range shaded) of anomalies from the annual cell mean (blue) and from a 31-day running mean (orange). Vertical lines mark the 1, 3 and 7-day lead times and the 21-day input window.}{fig:A09}
+
+\textit{Decision.} A 21-day input window covers the fast component completely and still samples the slow one. Lead times of 1, 3 and 7 days span the range from strong to weak fast memory. Beyond about a week, a forecast built only on soil moisture can rely on little more than the slow anomaly, which damped persistence already captures.
+
+\subsection{Distribution of changes}
+Changes are not symmetric (Figure~\ref{fig:A10}). Over one day, 58 percent of changes are declines, yet the distribution has a long tail of large rises, with a skewness of $+$1.92. Drying is slow and frequent; wetting is rare and abrupt. The asymmetry weakens with lead time (skewness $+$0.93 at 3 days and $+$0.43 at 7 days) as several small declines and occasional rain events add up.
+
+\fig{A10_change_distribution.png}{1.0}{Soil dries in many small steps and wets in a few large jumps.}{Distribution of SSM change over 1, 3 and 7 days across all land cells and days of 2019, on a log scale.}{fig:A10}
+
+\textit{Decision.} The models predict the change from the issue day rather than the level, scaled by its standard deviation, so that zero means persistence. The skewness also predicts where the models will struggle: recovery from wilting requires a large rise that no soil-moisture-only input can foresee.
+
+\subsection{Mean reversion}
+Cells drift back towards their own mean (Figure~\ref{fig:A11}). The correlation between the anomaly on the issue day and the change over the next 7 days is $-$0.32, and a linear fit has a slope of $-$0.20. Reversion is stronger for dry anomalies than for wet ones: the median 7-day change for a cell 0.15 \mm\ below its mean is about $+$0.03, against about $-$0.017 for a cell the same distance above it. Rain ends dry spells faster than drainage ends wet ones.
+
+\fig{A11_mean_reversion.png}{0.72}{Wet cells dry and dry cells wet, and dry anomalies revert faster.}{Anomaly on the issue day against the change over the next 7 days for all land cell-days of 2019. The orange line is the median change in each anomaly bin.}{fig:A11}
+
+\textit{Decision.} The anomaly from the cell mean is given to gradient boosting as an explicit feature, and damped persistence, which models exactly this reversion, is included as a reference forecast. The two spatial networks learn a correction to damped persistence rather than starting from nothing.
+
+\subsection{Spatial correlation}
+Fast anomalies are strongly shared between neighbours (Figure~\ref{fig:A12}). The median correlation is 0.84 at 52 km, falls to 0.50 at about 230 km and to 0.10 at 900 km. Weather systems wet and dry large areas together.
+
+\fig{A12_spatial_correlation.png}{1.0}{Anomalies stay strongly correlated over tens of kilometres and decorrelate over several hundred.}{Median correlation of fast anomalies between pairs of 4 km cells against their distance. Dashed lines mark the 52 km buffer and the 256 km block size used for spatial validation.}{fig:A12}
+
+\textit{Decision.} Random train and test cells would leak information, so spatial validation uses 256 km blocks, about the distance at which correlation halves, surrounded by a 52 km buffer. At 52 km the correlation is still 0.84, so the buffer cannot make held-out cells independent of their training neighbours on the same day. The real guard against that leak is temporal: no test month is ever used for fitting, so the models never see a held-out cell's neighbours during the test period.
+
+\subsection{Wilting onset and recovery through the year}
+On a sample of 20,000 land cells, the daily chance that a cell above the threshold falls below it within 7 days rises from 2.2 percent in February to 10.6 percent in August (Figure~\ref{fig:A13}). Recovery out of wilting is more common in relative terms, between 15 and 39 percent of wilting cell-days per month. The test months behave differently from the summer: November has 2.5 recoveries for every onset (41,005 against 16,514 in the sample), with a recovery rate of 38.7 percent.
+
+\fig{A13_events_by_month.png}{1.0}{Onsets peak in August, while November, a test month, is dominated by recovery.}{Number of wilting onsets (cell enters wilting within 7 days) and recoveries (cell leaves wilting within 7 days) per month, for a sample of 20,000 land cells. The test months are shaded.}{fig:A13}
+
+\textit{Decision.} Onset and recovery are scored as separate events. Because the test period is a re-wetting, recovery detection will weigh heavily in how the models compare, and it is the event the analysis above identifies as hardest to predict.
+
+\subsection{Variables used and excluded}
+Table~\ref{tab:vars} collects the inputs and the evidence behind each. Table~\ref{tab:excluded} lists the variables left out on purpose.
+
+\begin{table}[!htbp]\centering\small
+\caption{Variables given to the models and the evidence for including them.}\label{tab:vars}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.14\linewidth}X>{\raggedright\arraybackslash}p{0.09\linewidth}}
+\toprule
+Variable & Source & Why it is included & Evidence\\
+\midrule
+Daily SSM, last 21 days & 4 km cube & The target's own history; 21 days covers the fast component and samples the slow one & 5.3\\
+Change over 1, 3, 7 days & derived & Drying is gradual and its current rate carries forward; most important short-lead feature & 5.4, 8.2\\
+Anomaly from cell mean & derived & Cells revert towards their own mean; strongest single predictor at 7 days & 5.5, 8.2\\
+Cell mean, standard deviation, wilting frequency & fitting months & Cells differ strongly in level and variability & 5.2\\
+Lag-1 autocorrelation $\phi$ & fitting months & Sets how fast each cell forgets; basis of damped persistence & 5.2, 5.3\\
+Row and column position & grid & Lets models adjust to broad climate gradients & 5.2\\
+Days since last wetting, largest recent rise & derived & Marks where a cell is in its dry-down after rain & 5.4\\
+Land mask & cube & Tells the spatial networks which cells are real & 4.2\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Variables excluded on purpose.}\label{tab:excluded}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.27\linewidth}X}
+\toprule
+Variable & Reason\\
+\midrule
+Day of year & Fitting months never contain November or December, so test values would lie outside the training range\\
+3-hourly values & Diurnal amplitude (0.0041 \mm) is a quarter of the day-to-day change (Section 4.4)\\
+1 km resolution & Within-cell variation at 4 km is 17 percent of between-cell variation, while memory use falls sixteenfold (Section 4.5)\\
+Precipitation and weather forecasts & Not part of the STF-SSM product; the main gap identified in the results (Section 11.5)\\
+Cells stored as 0.0 & Not observations: ocean, lakes, Canada, Mexico (Section 4.2)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ 6
+\section{Forecasting task}
+A forecast is issued on day $t$ for one 4 km land cell. The input is that cell's SSM on the 21 days from $t-20$ to $t$, plus six static features computed from the fitting months only: the cell's mean SSM, its standard deviation, the fraction of days it spent below the wilting threshold, the lag-1 autocorrelation of its anomalies, and its normalised row and column position. The targets are SSM on days $t+1$, $t+3$ and $t+7$.
+
+Each model predicts the change from the issue day, divided by the fitting-period standard deviation of that change (0.0178, 0.0286 and 0.0351 \mm\ for 1, 3 and 7 days). An output of zero therefore reproduces persistence, and every model starts from the reference it has to beat. The two spatial networks go one step further and learn a correction to damped persistence (Section~8.1).
+
+Two event types are scored separately. Wilting onset is a cell at or above 0.10 \mm\ on the issue day that falls below it by the target day. Recovery is the reverse. Persistence predicts neither by construction, so any skill on these subsets comes from the model itself. In the test period, all land cells together produced 759,038 onset cases and 1,313,304 recovery cases at the 7-day lead. Figure~\ref{fig:predict} shows what a single forecast looks like.
+
+\fig{fig2_what_we_predict.png}{1.0}{A good forecast follows the dry-down; no model foresees the rain-driven jumps.}{Left: a held-out cell in west Texas (30.75$^\circ$N, 104.82$^\circ$W) issued on 9 November, where the ConvLSTM anticipated the drop below 0.10 \mm\ and gradient boosting stayed above it. Centre: a cell in central Utah (39.65$^\circ$N, 111.80$^\circ$W) issued on 12 November, where a brief dip below the threshold was missed by every model. Right: every 7-day forecast for the first cell through the test period.}{fig:predict}
+
+% ================================================================ 7
+\section{Experimental design}
+\subsection{Temporal split}
+Splits are defined on the dates being forecast rather than on issue dates, so that no training target falls inside the validation or test window (Table~\ref{tab:split}). Each split therefore ends seven days before the next begins.
+
+\begin{table}[!htbp]\centering
+\caption{Temporal split. Issue days are the days on which forecasts are made; targets extend up to seven days later.}\label{tab:split}
+\begin{tabular}{llrl}
+\toprule
+Split & Issue days & Days & Role\\
+\midrule
+Fitting & 21 Jan to 24 Aug & 216 & Model fitting\\
+Validation & 1 Sep to 24 Oct & 54 & Early stopping and number of trees\\
+Test & 1 Nov to 24 Dec & 54 & Final scores, used once\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Model settings were chosen on the validation months: the stopping epoch for each network and the number of trees for gradient boosting. Each final model was then retrained from scratch on January to October with exactly those settings, replaying the same learning-rate schedule. September and October are the only fitting data that resemble the autumn test season, and discarding them would have handicapped every model. Damped persistence was fitted on the same January to October window, which keeps the comparison fair.
+
+\subsection{Spatial blocking}
+The grid was divided into blocks of 64 $\times$ 64 cells (256 km), the scale at which anomaly correlation halves (Section~5.6). Blocks with at least 10 percent land were eligible, and 28 of them, 20 percent, were drawn at random (seed 42) and withheld from training entirely. A 52 km buffer around the withheld blocks was excluded from training and from evaluation. This leaves 333,489 training cells, 90,738 held-out cells and 59,311 buffer cells (Figure~\ref{fig:splits}). Results are reported for the training region, the held-out region and all land.
+
+\fig{splits.png}{1.0}{Training, buffer and held-out regions are fixed before any model is fitted.}{Left: training region (blue), 52 km buffer (grey) and held-out 256 km blocks (orange). Right: CONUS mean SSM with fitting, validation and test issue dates shaded.}{fig:splits}
+
+\subsection{Further leakage controls}
+Normalisation constants and all static per-cell features use the fitting months only, and the test months were evaluated once, after every modelling decision had been made. One caveat applies to the spatial networks. They read 256 km crops, and a crop centred in the training region can include held-out cells as input history from the fitting months. Their loss is computed only on training cells, so they are never trained to predict a held-out cell, and the test months remain unseen. The pixel models never see held-out cells at all.
+
+% ================================================================ 8
+\section{Models}
+Six forecasters were compared, from a no-change rule to a recurrent convolutional network. Figure~\ref{fig:howmodels} contrasts how the model families see the problem; the architecture of each is drawn in the subsections that follow, and Table~\ref{tab:models} summarises them.
+
+\fig{fig3_how_models_work.png}{0.95}{Pixel models read one cell's history, while the spatial networks read whole neighbourhoods.}{The U-Net sees 256 km neighbourhoods with time stacked as channels; the ConvLSTM carries memory across days for whole maps. All learned models predict the change from the issue day.}{fig:howmodels}
+
+\subsection{Reference forecasts}
+Persistence assumes that SSM on day $t+h$ equals SSM on day $t$. Damped persistence lets each cell relax towards its own mean at its own rate, a first-order autoregressive model:
+\begin{equation}
+\hat{x}(t+h) = \mu + \phi^{h}\,\bigl(x(t) - \mu\bigr)
+\end{equation}
+where $\mu$ is the cell mean and $\phi$ the lag-1 autocorrelation of its daily anomalies, both estimated per cell from January to October (Figure~\ref{fig:arch1}). Across land cells the median $\phi$ is 0.942 (5th to 95th percentile 0.80 to 0.99), so a typical anomaly loses about a third of its size in a week.
+
+\fig{Arch_01_reference.png}{0.85}{Damped persistence needs two numbers per cell and already encodes mean reversion.}{Persistence copies today's value; damped persistence shrinks today's anomaly towards the cell mean by $\phi^h$.}{fig:arch1}
+
+\subsection{Gradient boosting}
+A histogram-based gradient-boosted tree ensemble [7], [8], implemented as scikit-learn's HistGradientBoostingRegressor [17], was trained separately for each lead time (Figure~\ref{fig:arch2}). Trees suit this problem because the relation between anomaly, recent change and future change is non-linear and differs between arid and humid cells, and because they need no feature scaling. Each cell is described by 26 features: the last seven daily values, means over 3, 7, 14 and 21 days, the 7-day standard deviation, minimum and maximum, changes over 1, 3 and 7 days, days since the last wetting (a rise above 0.01 \mm), the largest rise in the last week, the four climatology features, the anomaly $x(t)-\mu$ and the two coordinates. Settings were a learning rate of 0.05, at most 31 leaves per tree, at least 500 samples per leaf and L2 regularisation of 1.0, trained on 400,000 cell-days sampled from the training region. The ensemble was grown in steps of 25 trees and stopped where validation error stopped falling, which happened early: 50 trees at 1 day and 25 trees at 3 and 7 days.
+
+\fig{Arch_02_gradient_boosting.png}{1.0}{Gradient boosting turns each cell's history into 26 features and fits one tree ensemble per lead time.}{The predicted change is added to today's value to give SSM at 1, 3 and 7 days.}{fig:arch2}
+
+Permutation importance on the validation months shows what the trees rely on (Figure~\ref{fig:gbimp}). At the 7-day lead, shuffling the anomaly from the cell mean raised RMSE by 0.0025 \mm, about twice the effect of the next feature, the 3-day change (0.0013). At the 1-day lead the most recent daily change ranked first. The model predicts how far a cell sits from its usual state and how fast it is currently moving, which is the physics of drainage and evaporation expressed as features, and exactly what Sections~5.4 and 5.5 suggested.
+
+\fig{gb_importance.png}{1.0}{Short leads depend on the latest change; the 7-day lead depends on the anomaly from the cell mean.}{Permutation importance of the 12 most influential gradient boosting features for each lead time, measured as the increase in validation RMSE when a feature is shuffled.}{fig:gbimp}
+
+\subsection{Pixel LSTM}
+A two-layer LSTM [9] with 64 hidden units reads the cell's 21-day history one day at a time, with two values per step: the normalised SSM level and its daily change (Figure~\ref{fig:arch3}). The final hidden state is joined to the six static features and passed through a small dense head that outputs the scaled change for the three lead times. The network has 55,427 parameters. It was trained on 300,000 sampled sequences with AdamW (learning rate 0.001, weight decay 0.0001, batch 1,024) and early stopping on validation loss. Validation loss was lowest after the second epoch and rose afterwards, so the refit used two epochs.
+
+\fig{Arch_03_pixel_lstm.png}{0.55}{The pixel LSTM reads one cell's 21 days in order and has no spatial context.}{Two LSTM layers of 64 units; the last hidden state is joined to six static features and mapped to the three lead times.}{fig:arch3}
+
+\subsection{U-Net CNN}
+The U-Net [10] treats the 21 daily maps as input channels, alongside the six static maps and a land mask (Figure~\ref{fig:arch4}). Two down-sampling levels (32, 64 and 128 filters, group normalisation, GELU activations) and matching up-sampling levels with skip connections produce three change maps, one per lead time. The output layer starts at zero, so the untrained network reproduces damped persistence. Training used 12,000 random 64 $\times$ 64 crops (256 km) per epoch from the training region, batch 16, AdamW at 0.0003, with the loss masked to training cells. The network has 475,075 parameters, and validation loss was lowest after epoch 2. Because it is fully convolutional, the trained network is applied to the whole CONUS grid in one pass.
+
+\fig{Arch_04_unet_cnn.png}{1.0}{The U-Net halves the map twice, then rebuilds it with skip connections from the encoder.}{Coloured strips show the layers in each stage; sizes are channels $\times$ height $\times$ width for a 64 $\times$ 64 crop. The output is a correction added to damped persistence.}{fig:arch4}
+
+\subsection{ConvLSTM}
+The ConvLSTM [11] steps through the 21 daily maps in order (Figure~\ref{fig:arch5}). Each day is encoded by a 16-filter convolution, joined to the static maps and down-sampled to 8 km, where a convolutional LSTM cell with 32 hidden channels carries memory from day to day; its forget-gate bias starts at 1 so that early memory is retained. After the last day, the hidden state is up-sampled to 4 km and decoded together with the last day's encoding, the static maps and the latest SSM map. It also learns a correction to damped persistence. With 110,451 parameters, it was trained on 6,000 crops per epoch (batch 8, AdamW at 0.0002) and selected at epoch 7.
+
+\fig{Arch_05_convlstm.png}{1.0}{The ConvLSTM carries a spatial memory through the 21 days at half resolution, then decodes it at full resolution.}{The per-day encoder and the ConvLSTM cell share weights across days; a full-resolution skip brings the last day's encoding, the static maps and the last SSM map into the decoder.}{fig:arch5}
+
+\begin{table}[!htbp]\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Model summary. Selection refers to the number of trees or epochs chosen on the validation months and reused for the January to October refit.}\label{tab:models}
+\begin{tabular}{lllll}
+\toprule
+Model & Context & Target & Parameters & Selection\\
+\midrule
+Persistence & none & SSM($t$) & 0 & none\\
+Damped persistence & own cell & AR(1) decay & 2 per cell & none\\
+Gradient boosting & own cell, 26 features & change & 50 / 25 / 25 trees & trees on validation\\
+Pixel LSTM & own cell, 21-day sequence & change & 55,427 & epoch 2\\
+U-Net CNN & 256 km crops, time as channels & damped correction & 475,075 & epoch 2\\
+ConvLSTM & 256 km crops, recurrent & damped correction & 110,451 & epoch 7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All networks were written in PyTorch [18] and trained on a laptop NVIDIA RTX 4060 GPU; gradient boosting ran on the CPU. Each model trains in a few minutes, and the whole pipeline, including both additional validation experiments, runs in about 4.5 hours.
+
+% ================================================================ 9
+\section{Evaluation}
+Every forecast is scored on the same 54 test issue days and the same land cells. With $\hat{y}$ the forecast, $y$ the observed SSM and $x$ the issue-day state, the continuous scores are
+\begin{equation}
+\mathrm{RMSE} = \sqrt{\overline{(\hat{y}-y)^2}},\qquad
+\mathrm{bias} = \overline{\hat{y}-y},\qquad
+\mathrm{ubRMSE} = \sqrt{\mathrm{RMSE}^2-\mathrm{bias}^2},
+\end{equation}
+\begin{equation}
+\mathrm{SS} = 1 - \frac{\mathrm{MSE}_{\mathrm{model}}}{\mathrm{MSE}_{\mathrm{persistence}}}.
+\end{equation}
+The unbiased RMSE follows Entekhabi and colleagues [3]. The skill score SS is the fractional reduction in mean squared error against persistence [16]: positive values beat persistence, and 0.10 means 10 percent less squared error. R$^2$ is uninformative here. It exceeds 0.91 for every model, persistence included, because most of the variance in SSM is the fixed contrast between the arid West and the humid East seen in Figure~\ref{fig:A07}.
+
+For stress detection, a forecast below 0.10 \mm\ is a predicted wilting cell. Precision, recall and F1 are computed on all cells and on the onset and recovery subsets defined in Section~6. Uncertainty comes from a moving-block bootstrap over issue days [15] with 5-day blocks and 2,000 resamples, giving 95 percent intervals for RMSE, skill and the paired RMSE difference against persistence.
+
+% ================================================================ 10
+\section{Results}
+\subsection{Forecast skill on the test months}
+Table~\ref{tab:main} gives the main result. Gradient boosting and the LSTM beat persistence at every lead time, and their bootstrap intervals exclude zero in all six cases. Gradient boosting reduced squared error by 10.7 percent at 1 day (95 percent interval 7.3 to 13.1) and 11.8 percent at 7 days (5.7 to 16.8). The LSTM was best at 3 days with 14.1 percent (6.1 to 20.5) and matched gradient boosting at 7 days. Damped persistence, with only two parameters per cell, already gained 7.2 percent at 3 and 7 days, which sets a realistic bar for the learned models. The U-Net added little to that bar, and the ConvLSTM fell below persistence at 7 days ($-$5.7 percent; interval $-$18.6 to 5.6).
+
+\begin{table}[!htbp]\centering\small
+\caption{Test-month scores over all CONUS land (November to December 2019). Skill is the MSE skill score against persistence, with its 95 percent block-bootstrap interval below. RMSE and bias in \mm. Best values in bold.}\label{tab:main}
+\begin{tabular}{lccccccc}
+\toprule
+Model & \makecell{RMSE\\1 d} & \makecell{RMSE\\3 d} & \makecell{RMSE\\7 d} & \makecell{Skill\\1 d (\%)} & \makecell{Skill\\3 d (\%)} & \makecell{Skill\\7 d (\%)} & \makecell{Bias\\7 d}\\
+\midrule
+Persistence & 0.0160 & 0.0255 & 0.0312 & 0 & 0 & 0 & $-$0.0059\\[3pt]
+Damped persistence & 0.0158 & 0.0245 & 0.0301 & \makecell{2.5\\\scriptsize 0.3 to 4.9} & \makecell{7.2\\\scriptsize 1.4 to 13.8} & \makecell{7.2\\\scriptsize $-$4.0 to 17.9} & $-$0.0064\\[3pt]
+Gradient boosting & \textbf{0.0151} & 0.0238 & \textbf{0.0293} & \makecell{\textbf{10.7}\\\scriptsize 7.3 to 13.1} & \makecell{12.8\\\scriptsize 7.8 to 17.4} & \makecell{\textbf{11.8}\\\scriptsize 5.7 to 16.8} & $-$0.0080\\[3pt]
+Pixel LSTM & 0.0152 & \textbf{0.0236} & \textbf{0.0293} & \makecell{10.1\\\scriptsize 6.4 to 12.6} & \makecell{\textbf{14.1}\\\scriptsize 6.1 to 20.5} & \makecell{11.7\\\scriptsize 1.5 to 20.6} & $-$0.0086\\[3pt]
+U-Net CNN & 0.0157 & 0.0245 & 0.0304 & \makecell{3.3\\\scriptsize $-$0.6 to 6.4} & \makecell{7.1\\\scriptsize $-$3.0 to 16.0} & \makecell{4.9\\\scriptsize $-$8.0 to 16.7} & \textbf{$-$0.0036}\\[3pt]
+ConvLSTM & 0.0159 & 0.0251 & 0.0321 & \makecell{1.0\\\scriptsize $-$2.4 to 4.0} & \makecell{2.8\\\scriptsize $-$6.5 to 10.6} & \makecell{$-$5.7\\\scriptsize $-$18.6 to 5.6} & $-$0.0114\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The absolute numbers are small because persistence is already good: its 7-day RMSE of 0.031 \mm\ is only about one seventh of the mean SSM. A 12 percent reduction in squared error corresponds to about 6 percent lower RMSE. Figure~\ref{fig:skill} breaks the skill down by region.
+
+\fig{fig4_skill_comparison.png}{1.0}{The pixel models keep their skill in regions never used for training; the spatial networks' intervals straddle zero.}{Skill against persistence by lead time, with 95 percent block-bootstrap intervals, for all CONUS land (left) and for held-out regions (right).}{fig:skill}
+
+\subsection{Held-out regions}
+Skill did not drop in the withheld blocks; it rose. Gradient boosting reached 12.5, 15.0 and 16.4 percent at 1, 3 and 7 days on held-out cells, against 9.9 to 11.9 percent on the training region, and the LSTM reached 18.4 percent at both 3 and 7 days. Part of this is real transfer, since neither model memorises places. Part of it, as Section~10.6 shows, comes from this particular set of blocks being easier than average, with larger day-to-day changes that make persistence weaker. Damped persistence shows the same jump (16.2 percent at 7 days), which supports the second explanation.
+
+\subsection{Wilting onset and recovery}
+The ranking changes when the question becomes whether a cell will cross the wilting threshold (Table~\ref{tab:onset}, Figure~\ref{fig:stress}). Gradient boosting is cautious. Half of its 7-day onset alarms were correct (precision 0.50), but it caught only one onset in six (recall 0.16). The ConvLSTM caught 42 percent of onsets at a precision of 0.37 and had the best onset F1 (0.39). The U-Net was best at recovery (F1 0.45), consistent with its smaller drying bias. Recovery was the harder event for most models because it is driven by rainfall, which is not an input; Section~5.4 anticipated this from the skewness of the changes.
+
+\begin{table}[!htbp]\centering
+\caption{Wilting onset and recovery at the 7-day lead, all land, test months. Persistence scores zero on both by construction.}\label{tab:onset}
+\begin{tabular}{lcccc}
+\toprule
+Model & Onset precision & Onset recall & Onset F1 & Recovery F1\\
+\midrule
+Damped persistence & 0.383 & 0.278 & 0.322 & 0.373\\
+Gradient boosting & \textbf{0.502} & 0.156 & 0.238 & 0.226\\
+Pixel LSTM & 0.465 & 0.257 & 0.331 & 0.336\\
+U-Net CNN & 0.397 & 0.257 & 0.312 & \textbf{0.454}\\
+ConvLSTM & 0.366 & \textbf{0.418} & \textbf{0.391} & 0.336\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{fig6_stress_detection.png}{1.0}{Gradient boosting trades recall for precision; the ConvLSTM does the reverse.}{Left: onset precision, recall and F1 at 7 days. Right: onset (solid) and recovery (dashed) F1 by lead time; onset F1 rises with lead time as dry-downs develop, while recovery stays low without rainfall information.}{fig:stress}
+
+\subsection{Spatial pattern of skill and bias}
+Per-cell skill maps (Figure~\ref{fig:skillmaps}) show how widely each model helps. At 7 days, gradient boosting beat persistence on 76 percent of land cells, the LSTM on 72 percent, the U-Net on 66 percent and the ConvLSTM on 49 percent. Gains are broad across the interior West, the Southwest and the southern Plains. All four models lose skill along the northern Plains near the Canadian border, where frozen or snow-covered ground in November and December is likely to degrade the satellite retrievals that STF-SSM inherits. The pixel models also lose along the Pacific coast, and the ConvLSTM across much of the Midwest and Southeast.
+
+The bias plot (Figure~\ref{fig:bias}) explains much of the gap between the pixel and spatial models. Soils were wetting during the test period, and every learned model forecast too dry, the ConvLSTM most of all ($-$0.0114 \mm\ at 7 days against $-$0.0059 for persistence). Learning a correction to damped persistence reduced this bias for the U-Net ($-$0.0036) but not for the ConvLSTM.
+
+\fig{fig9_skill_maps.png}{1.0}{Gradient boosting improves on persistence over 76 percent of land and the ConvLSTM over 49 percent; losses cluster along the cold northern tier.}{Per-cell skill against persistence at the 7-day lead for the four learned models (blue better, red worse); outlines mark held-out blocks.}{fig:skillmaps}
+
+\fig{fig10_bias.png}{1.0}{Every learned model forecast too dry during the autumn re-wetting, and the ConvLSTM drifted furthest.}{Left: CONUS mean of every 7-day forecast against the observed mean through the test period. Right: mean bias at 7 days.}{fig:bias}
+
+\subsection{A single forecast day}
+Figures~\ref{fig:caseA} and \ref{fig:caseB} follow one forecast issued on 15 November 2019 and verified on 22 November, the test day with the largest mean 7-day change. Of the 5,504 cells that crossed below the wilting threshold that week, gradient boosting flagged 222 correctly with 487 false alarms; the ConvLSTM flagged 1,187 correctly with 4,738 false alarms. The LSTM sat between them (776 hits, 1,747 false alarms). The trade-off in Table~\ref{tab:onset} is visible on a single map: the cautious model misses most events, and the eager model buys its hits with many false alarms.
+
+\fig{fig7_case_day_change.png}{1.0}{The rain-driven wetting across the Southwest was missed by every model, while the drying in the Southeast was captured.}{Observed and forecast 7-day change in SSM for the forecast issued on 15 November 2019 (brown drying, green wetting), with each model's RMSE for this day. The U-Net had the lowest RMSE (0.0401 against 0.0485 for persistence).}{fig:caseA}
+
+\fig{fig8_case_day_onset.png}{1.0}{On the same day, the ConvLSTM found five times as many onsets as gradient boosting, at the cost of ten times as many false alarms.}{Wilting onset between 15 and 22 November 2019: hits (green), misses (orange) and false alarms (purple) for each model. Grey cells were already wilting on the issue day.}{fig:caseB}
+
+\subsection{Spatial five-fold cross-validation}
+A single set of held-out blocks could be unusually easy or hard. To test this, the eligible blocks were split into five groups (Figure~\ref{fig:folds}), each withheld once with its buffer while the models trained on the rest; the temporal split was unchanged, and fold 0 is the main held-out set. Table~\ref{tab:cv} reports skill on the held-out cells of each fold.
+
+\fig{spatial_cv_folds.png}{0.8}{Every region of CONUS is held out exactly once across the five folds.}{Assignment of 256 km blocks to the five spatial folds. Grey blocks have less than 10 percent land and are never held out; fold 0 is the main held-out set.}{fig:folds}
+
+\begin{table}[!htbp]\centering\small
+\caption{Spatial five-fold cross-validation: skill against persistence on held-out cells (mean $\pm$ standard deviation over folds) and the number of folds in which the model beat persistence at 7 days.}\label{tab:cv}
+\begin{tabular}{lcccc}
+\toprule
+Model & Skill 1 d (\%) & Skill 3 d (\%) & Skill 7 d (\%) & Folds beating persistence at 7 d\\
+\midrule
+Damped persistence & 2.2 $\pm$ 1.7 & 6.8 $\pm$ 3.8 & 6.7 $\pm$ 7.3 & 4 of 5\\
+Gradient boosting & \textbf{10.4 $\pm$ 1.7} & \textbf{12.7 $\pm$ 2.1} & \textbf{12.5 $\pm$ 2.3} & \textbf{5 of 5}\\
+Pixel LSTM & 6.6 $\pm$ 4.6 & 10.1 $\pm$ 6.2 & 5.1 $\pm$ 8.9 & 3 of 5\\
+U-Net CNN & 2.7 $\pm$ 4.1 & 5.7 $\pm$ 8.1 & $-$2.1 $\pm$ 12.1 & 3 of 5\\
+ConvLSTM & $-$1.3 $\pm$ 3.6 & $-$1.1 $\pm$ 6.5 & $-$11.3 $\pm$ 12.6 & 1 of 5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Gradient boosting was the only model to beat persistence in every fold at every lead time. Its 7-day skill ranged from 10.8 percent in its weakest fold to 16.4 percent in fold 0, a spread of $\pm$2.3 points. The LSTM averaged less than half its main-split value at 7 days (5.1 percent) and fell below persistence in two folds, which confirms that fold 0 happened to suit it. The spatial networks varied most of all, with 7-day standard deviations above 12 points. The single-split result was therefore optimistic for the three neural models, and stable only for gradient boosting.
+
+\fig{spatial_cv_skill.png}{1.0}{Gradient boosting sits above zero in every fold; the neural models scatter widely.}{Spatial five-fold cross-validation. Bars show mean skill on held-out cells; dots show individual folds.}{fig:cvskill}
+
+\subsection{Season-balanced split}
+The main split asks the models to forecast an autumn re-wetting after training mostly on a spring and summer dry-down. The second experiment removes that mismatch. One month per season was used for testing (February, May, August and November), April and October for validation, and the remaining months for fitting. A 7-day gap separates every fitting or validation target from every test target, all statistics were refit on the fitting months only, and the spatial held-out blocks were unchanged (Figure~\ref{fig:seastime}). There were 96 test issue days.
+
+\fig{seasonal_split_timeline.png}{1.0}{Every season contributes one test month, with a seven-day gap on each side.}{White gaps are days excluded so that no fitting target falls within seven days of a test target; January contributes no fitting days because of the 21-day input window and the gap before the February test month.}{fig:seastime}
+
+\begin{table}[!htbp]\centering\small
+\caption{Season-balanced split: skill against persistence over all land and the four test months. Values in brackets are the lower bounds of the 95 percent bootstrap intervals at 7 days.}\label{tab:seas}
+\begin{tabular}{lccccc}
+\toprule
+Model & Skill 1 d (\%) & Skill 3 d (\%) & Skill 7 d (\%) & Bias 7 d & Onset F1 7 d\\
+\midrule
+Damped persistence & 3.5 & 9.1 & 8.4 (1.4) & $-$0.0013 & 0.20\\
+Gradient boosting & \textbf{9.7} & 17.0 & 18.1 (10.7) & $-$0.0033 & 0.40\\
+Pixel LSTM & 8.1 & \textbf{18.0} & \textbf{18.8} (11.8) & $-$0.0043 & 0.41\\
+U-Net CNN & 3.7 & 14.6 & 13.8 (5.3) & $-$0.0048 & \textbf{0.45}\\
+ConvLSTM & 5.8 & 15.6 & 13.9 (5.1) & \textbf{$-$0.0001} & 0.42\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With every season represented in fitting, all four learned models beat persistence at 3 and 7 days with intervals above zero (Table~\ref{tab:seas}). The spatial networks changed most. The ConvLSTM went from $-$5.7 to 13.9 percent at 7 days and its bias fell from $-$0.0114 to $-$0.0001 \mm, and the U-Net now had the best onset F1 (0.45), with the ConvLSTM close behind (0.42). Their weak main-split results were largely a consequence of the training season rather than of the architectures. Skill also depends strongly on the season (Figure~\ref{fig:seasbar}). It was highest in August, at 22 to 29 percent for the learned models, when long dry-downs are easy to extrapolate, and lowest in February. In February damped persistence lost 33 percent against persistence, probably because frozen soils break the exponential-decay assumption. In November, damped persistence (20.3 percent) beat every learned model, a reminder that simple physics holds up well during steady re-wetting.
+
+\fig{seasonal_split_by_season.png}{0.95}{Learned models gain most in summer; winter is hardest for every method.}{Skill against persistence at 7 days by test month in the season-balanced split.}{fig:seasbar}
+
+\subsection{Results across the three experiments}
+Figure~\ref{fig:synth} places the three experiments side by side. Gradient boosting is the only model that is both accurate and stable across them: about 12 percent in the main split, 12.5 $\pm$ 2.3 percent across spatial folds and 18 percent with every season in training. The LSTM is equally accurate on average but varies by region. The spatial networks depend most on the training data covering the test season.
+
+\fig{fig_synthesis.png}{0.8}{Only gradient boosting is accurate and stable in all three experiments.}{Skill against persistence at 7 days in the main split, the spatial cross-validation (error bars: standard deviation across five folds) and the season-balanced split.}{fig:synth}
+
+% ================================================================ 11
+\section{Discussion}
+\subsection{Why the pixel models win}
+With soil moisture as the only dynamic input, most of the predictable signal lies in the cell's own trajectory. Between rain events, surface soil dries roughly exponentially towards a cell-specific equilibrium. The anomaly from the cell mean and the recent rate of change describe that decay almost completely, and these are the features the exploratory analysis singled out and gradient boosting ranks highest. Neighbouring cells add little because the one process that moves across the map, a rain-bearing weather system, is not among the inputs. The spatial networks therefore spend their extra capacity on patterns that do not generalise. This reading is consistent with the gains Pan and colleagues report for spatial models [12], since their inputs included meteorological forcing.
+
+\subsection{The spatial networks}
+The U-Net and ConvLSTM were not useless. They gave the best onset detection in both the main and the seasonal experiment, and the U-Net gave the best recovery detection on the test months. Their weaknesses were instability across regions and a strong sensitivity to the training season. A plausible reason is effective sample size. Thousands of overlapping 256 km crops from 216 days carry far less independent information than 300,000 single-cell sequences, especially when anomalies are correlated at 0.5 over 230 km (Section~5.6). Both networks reached their best validation loss within two to seven epochs. More years of data, rather than more architecture, is the likely remedy.
+
+\subsection{The cost of the season mismatch}
+Comparing the main and season-balanced splits puts a number on the mismatch between training and test seasons. For gradient boosting it costs about 6 points of 7-day skill (11.8 against 18.1 percent), for the ConvLSTM nearly 20 points. The main split is the more demanding and more realistic design for a forecasting service, because a deployed model always forecasts forward in time. The seasonal split shows what becomes possible once a full annual cycle is in the training data. Both are reported because they answer different questions; neither was chosen on its score.
+
+\subsection{Relevance to precision agriculture}
+At 4 km, these forecasts suit regional advisories, such as county-level drought watches or irrigation-district planning, rather than individual field decisions. The two kinds of model would serve different users. Gradient boosting's onset alerts were right about half the time, which suits a low-cost advisory where false alarms annoy users. The ConvLSTM caught 42 percent of onsets, which suits early warning where a missed event is costly. The right choice depends on the relative cost of misses and false alarms in a given application, and the precision and recall figures in Table~\ref{tab:onset} are what that choice should be based on.
+
+\subsection{Limitations}
+Several limitations bound these conclusions. The models had no meteorological input, so rainfall-driven change was unpredictable by design, and recovery F1 stayed below 0.46 for every model. Only one year was used, which caused the season mismatch discussed above. STF-SSM is itself a fused and partly modelled product built on SMAP Level 4, so its errors, reported as a correlation of about 0.7 with in-situ probes [1], pass into both inputs and targets; winter retrievals over frozen ground are a particular concern. The 4 km aggregation and the texture-independent 0.10 \mm\ threshold simplify conditions at field scale. Finally, GPU training is not bit-for-bit reproducible. Two complete runs of the pipeline gave identical gradient boosting results but differed by up to 3.6 points of 7-day skill for the LSTM, which is another reason to rely on the cross-validated figures.
+
+% ================================================================ 12
+\section{Conclusions and future work}
+This study checked, cleaned and explored the full 2019 STF-SSM archive, built an analysis-ready 4 km daily soil moisture cube for CONUS, and used it to benchmark short-range forecasts of surface soil moisture and wilting-stress onset. Five conclusions follow.
+
+First, data preparation changes the answer before any model is trained. The archive stores everything outside the land area as 0.0 without saying so; treating those cells as soil inflates the wilting share roughly tenfold in winter and lowers mean SSM by about 40 percent. Second, learned models beat persistence by a modest but reliable margin. Gradient boosting reduced squared error by 10.7 to 12.8 percent at 1 to 7 days, with bootstrap intervals above zero, and kept 12.5 $\pm$ 2.3 percent skill at 7 days across five spatial folds. Third, with soil moisture as the only dynamic input, a cell's own history carries most of the signal: the anomaly from the cell mean and the recent rate of change, both identified in the exploratory analysis, matched or beat the deep networks. Fourth, the spatial networks detect wilting onset best but need training data that spans the test season; with a season-balanced split their 7-day skill rose to about 14 percent and their bias almost vanished. Fifth, recovery after rainfall is the clear gap, and no model can close it without weather information.
+
+The next steps follow directly. Adding precipitation and evaporative-demand forecasts as inputs should help recovery most and is where spatial models are likely to pay off. The STF-SSM archive covers 2015 to 2023 [1], so multi-year training would remove the season mismatch and allow a full year to be held out for testing. Extending the target to root-zone moisture, producing probabilistic forecasts, and testing transfer to the DeepExtremeCubes collection [19] would bring the work closer to the compound drought and heat questions that motivated the project.
+
+\section*{Data and code availability}
+\addcontentsline{toc}{section}{Data and code availability}
+The STF-SSM data are public (CC0) from the USGS ScienceBase catalogue, doi:10.5066/P13CCN69 [1]. All code is in the project folder \texttt{ssd\_forecast}, organised as a Python package (\texttt{ssd}) and eleven notebooks that reproduce every number and figure in this report (Appendix~A). Random draws use seed 42.
+
+% ================================================================ references
+\section*{References}
+\addcontentsline{toc}{section}{References}
+\begin{enumerate}[label={[\arabic*]},leftmargin=2.2em,itemsep=2pt,font=\small]\small
+\item H. Yang, J. Yang, and T. E. Ochsner, ``Data release for a 3-hour, 1-km surface soil moisture dataset for the contiguous United States from 2015 to 2023,'' U.S. Geological Survey data release, 2025, doi:10.5066/P13CCN69.
+\item D. Entekhabi et al., ``The Soil Moisture Active Passive (SMAP) mission,'' \textit{Proceedings of the IEEE}, vol. 98, no. 5, pp. 704 to 716, 2010.
+\item D. Entekhabi, R. H. Reichle, R. D. Koster, and W. T. Crow, ``Performance metrics for soil moisture retrievals and application requirements,'' \textit{Journal of Hydrometeorology}, vol. 11, no. 3, pp. 832 to 840, 2010.
+\item R. Gebbers and V. I. Adamchuk, ``Precision agriculture and food security,'' \textit{Science}, vol. 327, no. 5967, pp. 828 to 831, 2010.
+\item D. J. Mulla, ``Twenty five years of remote sensing in precision agriculture: key advances and remaining knowledge gaps,'' \textit{Biosystems Engineering}, vol. 114, no. 4, pp. 358 to 371, 2013.
+\item T. L. Delworth and S. Manabe, ``The influence of potential evaporation on the variabilities of simulated soil wetness and climate,'' \textit{Journal of Climate}, vol. 1, no. 5, pp. 523 to 547, 1988.
+\item J. H. Friedman, ``Greedy function approximation: a gradient boosting machine,'' \textit{Annals of Statistics}, vol. 29, no. 5, pp. 1189 to 1232, 2001.
+\item G. Ke et al., ``LightGBM: a highly efficient gradient boosting decision tree,'' in \textit{Advances in Neural Information Processing Systems 30}, 2017.
+\item S. Hochreiter and J. Schmidhuber, ``Long short-term memory,'' \textit{Neural Computation}, vol. 9, no. 8, pp. 1735 to 1780, 1997.
+\item O. Ronneberger, P. Fischer, and T. Brox, ``U-Net: convolutional networks for biomedical image segmentation,'' in \textit{Medical Image Computing and Computer-Assisted Intervention (MICCAI)}, LNCS 9351, pp. 234 to 241, 2015.
+\item X. Shi et al., ``Convolutional LSTM network: a machine learning approach for precipitation nowcasting,'' in \textit{Advances in Neural Information Processing Systems 28}, 2015.
+\item J. Pan, Y. Xu, and L. Chen, ``Multi-step soil moisture forecasting with a GNN-ConvLSTM hybrid model,'' \textit{Journal of Hydrology}, vol. 651, p. 132572, 2025.
+\item O. J. Pellicer-Valero et al., ``Explainable Earth surface forecasting under extreme events,'' arXiv:\allowbreak 2410.01770, 2024.
+\item D. R. Roberts et al., ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \textit{Ecography}, vol. 40, no. 8, pp. 913 to 929, 2017.
+\item H. R. K\"unsch, ``The jackknife and the bootstrap for general stationary observations,'' \textit{Annals of Statistics}, vol. 17, no. 3, pp. 1217 to 1241, 1989.
+\item A. H. Murphy, ``Skill scores based on the mean square error and their relationships to the correlation coefficient,'' \textit{Monthly Weather Review}, vol. 116, no. 12, pp. 2417 to 2424, 1988.
+\item F. Pedregosa et al., ``Scikit-learn: machine learning in Python,'' \textit{Journal of Machine Learning Research}, vol. 12, pp. 2825 to 2830, 2011.
+\item A. Paszke et al., ``PyTorch: an imperative style, high-performance deep learning library,'' in \textit{Advances in Neural Information Processing Systems 32}, 2019.
+\item C. Ji et al., ``DeepExtremeCubes: Earth system spatio-temporal data for assessing compound heatwave and drought impacts,'' \textit{Scientific Data}, vol. 12, p. 149, 2025.
+\item X. Zhang, T. Zhang, P. Zhou, Y. Shao, and S. Gao, ``Validation analysis of SMAP and AMSR2 soil moisture products over the United States using ground-based measurements,'' \textit{Remote Sensing}, vol. 9, no. 2, p. 104, 2017.
+\item C. K. Gasch, T. Hengl, B. Gr\"aler, H. Meyer, T. S. Magney, and D. J. Brown, ``Spatio-temporal interpolation of soil water, temperature, and electrical conductivity in 3D+T: the Cook Agronomy Farm data set,'' \textit{Spatial Statistics}, vol. 14, pp. 70 to 90, 2015.
+\item R. G. Allen, L. S. Pereira, D. Raes, and M. Smith, ``Crop evapotranspiration: guidelines for computing crop water requirements,'' FAO Irrigation and Drainage Paper 56, FAO, Rome, 1998.
+\end{enumerate}
+
+% ================================================================ appendices
+\clearpage
+\appendix
+\renewcommand{\thesection}{\Alph{section}}
+\section{Reproducibility}
+The project folder contains the \texttt{ssd} package, eleven notebooks and a README. Notebooks 03 to 06 have a \texttt{RETRAIN} switch: with \texttt{RETRAIN} set to False they load the saved models and reproduce the reported numbers in minutes, and with True they train from scratch. Training uses a CUDA GPU automatically when one is available. Run times below are for a laptop with an NVIDIA RTX 4060 Laptop GPU.
+
+\begin{table}[!htbp]\centering\small
+\caption{Notebooks, in run order.}\label{tab:nb}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.25\linewidth}X>{\raggedright\arraybackslash}p{0.15\linewidth}}
+\toprule
+Notebook & Purpose & Time\\
+\midrule
+01\_build\_datacube & Single pass over 2,920 GeoTIFFs; corrected 4 km daily cube and 1 km daily and monthly statistics & 20 to 40 min (once)\\
+01b\_data\_analysis & Archive checks, no-data encoding, aggregation tests, exploratory analysis and variable choice (Sections 4 and 5) & 5 to 10 min\\
+02\_dataset\_and\_splits & Forecast dataset, temporal and spatial splits & 1 min\\
+03\_baselines & Persistence, damped persistence, gradient boosting, feature importance & 10 min\\
+04\_lstm & Pixel LSTM: architecture summary, training, test forecasts & 10 min\\
+05\_cnn & U-Net CNN & 10 min\\
+06\_convlstm & ConvLSTM & 15 min\\
+07\_evaluation & Metrics, bootstrap intervals, evaluation figures & 5 min\\
+08\_results\_showcase & Presentation figures, leaderboard, key findings & 3 min\\
+09\_spatial\_cv & Spatial five-fold block cross-validation & 2.5 h\\
+10\_seasonal\_split & Season-balanced temporal split & 1.5 h\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Software: Python 3.12, NumPy 2.5, pandas 3.0, scikit-learn 1.9, PyTorch 2.14 with CUDA, rasterio 1.5 (or tifffile where rasterio is blocked) and matplotlib 3.11. All outputs are written under \texttt{ssd\_forecast/runs}: one folder per model (weights, configuration, training history), the exploratory analysis in \texttt{runs/analysis}, evaluation tables in \texttt{runs/evaluation}, additional validation results in \texttt{runs/robustness} and figures in \texttt{runs/figures} and \texttt{runs/showcase}.
+
+\section{Training histories}
+The training histories (Figures~\ref{fig:hl} to \ref{fig:hc}) show training and validation loss and the validation skill against persistence for each lead time; the dotted line marks the selected epoch. All three networks reached their best validation loss early. The LSTM and U-Net peaked at epoch 2 and the ConvLSTM at epoch 7, after which validation loss rose while training loss kept falling.
+
+\fig{history_lstm.png}{1.0}{Pixel LSTM training history.}{Validation loss was lowest at epoch 2.}{fig:hl}
+\fig{history_cnn.png}{1.0}{U-Net CNN training history.}{Validation loss was lowest at epoch 2.}{fig:hu}
+\fig{history_convlstm.png}{1.0}{ConvLSTM training history.}{Validation loss was lowest at epoch 7.}{fig:hc}
+
+\end{document}

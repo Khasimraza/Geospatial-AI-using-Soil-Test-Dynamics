@@ -1,0 +1,13 @@
+{
+ "model": "lstm",
+ "n_train": 300000,
+ "n_val": 60000,
+ "batch": 1024,
+ "lr": 0.001,
+ "weight_decay": 0.0001,
+ "max_epochs": 25,
+ "patience": 5,
+ "refit": true,
+ "best_epoch": 1,
+ "params": 55427
+}

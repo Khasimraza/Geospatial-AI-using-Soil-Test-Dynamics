@@ -1,0 +1,418 @@
+\documentclass[11pt,letterpaper]{article}
+
+% ================================================================ packages
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf,labelsep=colon]{caption}
+\usepackage[section]{placeins}
+\usepackage{float}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\titleformat{\section}{\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{1em}{}
+\pagestyle{plain}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\newcommand{\mm}{m$^3$/m$^3$}
+\newcommand{\fig}[5]{%
+  \begin{figure}[H]\centering
+  \includegraphics[width=#2\linewidth]{#1}
+  \caption[#3]{\textbf{#3} #4}\label{#5}
+  \end{figure}}
+\newenvironment{qa}[1]{\par\medskip\textbf{Q: #1}\par\nopagebreak}{\par}
+
+\hypersetup{pdftitle={Project Handoff Guide: Short-Range Forecasting of Surface Soil Moisture},
+  pdfauthor={}, pdfcreator={}, pdfproducer={}, pdfsubject={}, pdfkeywords={}}
+\pdfinfoomitdate=1
+\pdftrailerid{}
+
+\sloppy
+\begin{document}
+
+% ================================================================ title page
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\LARGE\bfseries Project Handoff Guide\par}
+\vspace{0.5cm}
+{\Large Short-Range Forecasting of Surface Soil Moisture\\[3pt] and Wilting-Stress Onset over the Contiguous United States\par}
+\vspace{1.5cm}
+{\large How the project works, how to run it, and how to explain it\par}
+\vspace{1.5cm}
+{\large Project: Geospatial AI for Soil Stress Dynamics\par}
+\vspace{0.35cm}
+{\large Dataset: USGS STF-SSM, January to December 2019\par}
+\vspace{0.35cm}
+{\large Companion to: \textit{Soil\_Moisture\_Forecasting\_Report.pdf}\par}
+\vspace{1.5cm}
+{\large November 2026\par}
+\vfill
+\end{titlepage}
+
+% ================================================================ summary
+\begin{abstract}
+\noindent This guide accompanies the final report and the code package. The report states what was done and found; this guide explains why each step was taken, what every file is for, how to rerun or extend the work, and how to present it to others. It can be read in three passes. Sections~1 and 2 give the whole project in a few minutes, including the numbers worth remembering. Sections~3 to 8 walk through the reasoning, from the data trap that had to be fixed first to the way results should and should not be described. Sections~9 to 13 are practical: likely questions with answers, a map of the files, run instructions, troubleshooting, ways to extend the work and a suggested outline for a talk.
+\end{abstract}
+
+\clearpage
+\tableofcontents
+\clearpage
+
+% ================================================================ 1
+\section{The project at three levels of detail}
+
+\subsection{In two sentences}
+Using the USGS 1 km, 3-hourly satellite soil moisture product for 2019, the project tests whether a grid cell's last three weeks of surface soil moisture are enough to forecast it 1, 3 and 7 days ahead, and to warn when it is about to drop below the wilting threshold of 0.10 \mm. The best model, gradient boosting, cuts squared forecast error by about 12 percent compared with assuming nothing changes, and does so reliably in every region tested.
+
+\subsection{In one minute}
+Satellite products tell us how wet the soil is today. Farmers and drought services need to know how wet it will be next week. The simplest forecast, called persistence, assumes tomorrow looks like today, and for soil moisture it is surprisingly hard to beat because soil changes slowly. The project builds a clean daily map of soil moisture for the whole contiguous United States at 4 km, then trains six forecasters, from two simple rules to three neural networks, and scores all of them against persistence on months and regions they never saw. Gradient boosting and an LSTM beat persistence by 10 to 14 percent. Gradient boosting is the only model that does so in every region, while the spatial neural networks are best at catching the start of wilting. None of the models can predict rewetting after rain, because rain is not one of the inputs; that is the clearest next step.
+
+\subsection{In five minutes}
+Use Figure~\ref{fig:workflow} and follow its three columns.
+\begin{enumerate}
+\item \textbf{Data preparation.} All 2,920 files for 2019 were checked. The files mark everything outside US land (ocean, Canada, Mexico) as 0.0 instead of ``missing''. Since 0.0 is below the wilting threshold, reading those cells as soil makes 44 percent of the map look like it is wilting in January, when the true figure is about 5 percent. After masking them, the data were averaged to daily values and to 4 km cells, which keeps the signal and makes a full year fit on a laptop.
+\item \textbf{Exploratory analysis.} The cleaned data showed how soil moisture behaves: anomalies fade over days to weeks, cells drift back to their own average, drying is slow while wetting is sudden, and neighbouring cells move together over a few hundred kilometres. Each of these facts fixed one design choice: the 21-day input, the 1, 3 and 7-day lead times, the input features, and the size of the regions held out for testing.
+\item \textbf{Modelling.} Six forecasters were trained on January to October and tested on November and December, with 20 percent of the country held out as unseen regions.
+\item \textbf{Evaluation.} Errors were compared with persistence, with uncertainty intervals, and the result was re-tested in two more ways: by holding out each region of the country in turn, and by testing one month from every season.
+\end{enumerate}
+The take-away: modest but real gains over persistence, gradient boosting as the dependable choice, spatial networks as the best early-warning tool once they see all seasons in training, and weather input as the missing piece.
+
+\fig{workflow.png}{1.0}{The whole project fits on one diagram.}{Use the three columns, data preparation, modelling and evaluation, as the spine of any explanation.}{fig:workflow}
+
+% ================================================================ 2
+\section{Numbers worth remembering}
+Table~\ref{tab:numbers} collects the figures that come up most often. All are taken from the final run and the report.
+
+\begin{table}[H]\centering\small
+\caption{Key numbers.}\label{tab:numbers}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.48\linewidth}X}
+\toprule
+Item & Value\\
+\midrule
+Files in the 2019 archive & 2,920 (8 per day, every day present)\\
+Grid & 2,854 $\times$ 4,611 cells at 1 km; 713 $\times$ 1,152 at 4 km\\
+Cells stored as 0.0 in every file & 5,432,555 (41.3 percent), all outside the land area\\
+Valid land cells per 1 km field & 7,727,239\\
+Land cells in the 4 km cube & 483,538\\
+Wilting share in mid-January, naive versus corrected & 44.3 percent versus 5.1 percent\\
+Mean SSM, January / September (lowest) & 0.273 / 0.176 \mm\\
+Wilting share, winter / August peak & about 7 percent / 30 percent\\
+Diurnal amplitude versus day-to-day change & 0.0041 versus 0.0184 \mm\\
+Median lag-1 autocorrelation of anomalies & 0.942\\
+Anomaly correlation at 52 km / 230 km & 0.84 / 0.50\\
+Training cells / held-out cells / buffer cells & 333,489 / 90,738 / 59,311\\
+Persistence RMSE at 7 days & 0.031 \mm\\
+Gradient boosting skill at 1 / 3 / 7 days & 10.7 / 12.8 / 11.8 percent\\
+Gradient boosting skill across five spatial folds, 7 days & 12.5 $\pm$ 2.3 percent, above zero in 5 of 5 folds\\
+Best onset detection (main split) & ConvLSTM, F1 0.39 (recall 0.42)\\
+Best recovery detection (main split) & U-Net CNN, F1 0.45\\
+Skill with a season-balanced split, 7 days & 14 to 19 percent for all four learned models\\
+Full pipeline run time on the RTX 4060 laptop & about 4.5 hours, or minutes with saved models\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ 3
+\section{Key ideas in plain language}
+These are the concepts listeners most often need explained. Each is stated the way it can be said aloud.
+
+\textbf{Surface soil moisture (SSM).} The share of the top 5 cm of soil that is water, by volume. A value of 0.20 \mm\ means one fifth of that soil volume is water.
+
+\textbf{Wilting threshold.} The project treats SSM below 0.10 \mm\ as wilting stress. It is a fixed, practical cut-off. The real wilting point depends on soil type, from about 0.05 in sand to above 0.20 in clay [5], so the threshold is a consistent yardstick for a continental map, not a statement about any particular field. A desert below 0.10 all year is a desert, not a crop failure.
+
+\textbf{Persistence.} The forecast ``it will be the same as today''. Soil moisture changes slowly, so this is a strong baseline. Every result in the project is stated relative to it.
+
+\textbf{Damped persistence.} A slightly smarter rule: today's departure from the cell's normal level shrinks a little each day. It needs only two numbers per cell, the cell's average $\mu$ and how fast it forgets, $\phi$. Its formula is $\hat{x}(t+h) = \mu + \phi^h\,(x(t)-\mu)$.
+
+\textbf{Skill score.} The percentage by which a model reduces squared error compared with persistence. Ten percent skill means ten percent less squared error. Zero means no better than persistence; negative means worse [2]. The report also gives the unbiased RMSE recommended for soil moisture products [3].
+
+\textbf{Predicting the change.} Every learned model predicts how much SSM will change, not its level. A model that outputs zero is exactly persistence, so each model starts from the baseline and only has to learn what persistence gets wrong.
+
+\textbf{Onset and recovery.} Onset is a cell that is not wilting today but is wilting on the target day. Recovery is the reverse. Persistence can never predict either, so these events show what a model has genuinely learned.
+
+\textbf{Precision, recall, F1.} Precision: of the alarms raised, how many were right. Recall: of the real events, how many were caught. F1 combines the two. A cautious model has high precision and low recall; an eager one the opposite.
+
+\textbf{Spatial blocking and buffer.} Neighbouring cells behave alike, so testing on a cell next to a training cell is close to testing on training data. The country is cut into 256 km squares; 20 percent are held out, and a 52 km strip around them is used for neither training nor testing.
+
+\textbf{Bootstrap interval.} A range showing how much a score could change with a different set of test days. Days are resampled in 5-day blocks because consecutive days are similar. If the 95 percent interval for skill is entirely above zero, the gain over persistence is not luck [4].
+
+% ================================================================ 4
+\section{The data and the trap that had to be fixed first}
+The USGS STF-SSM product, produced by Yang, Yang and Ochsner [1], blends the SMAP Level 4 satellite product (9 km, every 3 hours) with the Crop-CASMA product (1 km, daily) to give a gap-free 1 km map every three hours. Its files carry no tag saying which value means ``no data''. Instead, every cell outside the land area is written as exactly 0.0, which is 41 percent of each file (Figure~\ref{fig:zero}).
+
+\fig{A02_nodata_encoding.png}{1.0}{The grey area is stored as 0.0 and is not soil.}{All 5,432,555 zero cells lie outside the land footprint; no land cell is ever 0.0.}{fig:zero}
+
+Why it matters: 0.0 is below the wilting threshold, so a program that reads every cell counts the Pacific Ocean as wilting soil. The naive January wilting share is 44 percent; the correct figure is about 5 percent. The mean moisture is underestimated by about 40 percent in every month. An early version of this pipeline made exactly this mistake, which is why the fix is documented so carefully. The code now treats a value as valid only if it is greater than 0 and at most 1 (\texttt{VALID\_\allowbreak{}MIN} and \texttt{VALID\_\allowbreak{}MAX} in \texttt{ssd/\allowbreak{}config.py}).
+
+Three further facts are worth knowing when describing the data. The files are 64-bit floats, not 32-bit. The eight daily times are 01:30, 04:30 and so on to 22:30 UTC. A month has 224 to 248 files, not a fixed 224. The earlier descriptive report (\textit{giospatical.pdf}) stated these three points differently, and the final report uses the verified values.
+
+Two reductions make the data usable. Daily means replace the eight 3-hourly fields, because the daily cycle (0.0041 \mm) is a quarter of the day-to-day change. Averaging 4 $\times$ 4 blocks gives a 4 km grid, because variation inside a 4 km cell is only 17 percent of the variation between cells, and memory use falls sixteenfold. The result is a cube of 365 days by 713 by 1,152 cells.
+
+% ================================================================ 5
+\section{From analysis to design: why each choice was made}
+The most useful thing to convey to others is that no setting was arbitrary. Table~\ref{tab:why} links each design choice to the finding behind it; Section~5 of the report has the figures.
+
+\begin{table}[H]\centering\small
+\caption{Design choices and the evidence behind them.}\label{tab:why}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.3\linewidth}X}
+\toprule
+Choice & Reason\\
+\midrule
+21 days of input & The fast part of an anomaly fades within about a week (e-folding about 3 days); 21 days covers it fully and still samples the slow part, which lasts more than 45 days\\
+Lead times of 1, 3 and 7 days & They span strong, moderate and weak short-term memory\\
+Predict the change, not the level & Zero output equals persistence, so models start from the baseline\\
+Anomaly from the cell mean as a feature & Cells drift back to their own average (correlation $-$0.32 between anomaly and next-week change)\\
+Per-cell statistics as inputs & The same value means different things in Arizona and Iowa; 46 percent of cells never wilt, 13 percent wilt more than half the year\\
+No day of year & Training never includes November or December, so test dates would be outside anything the model has seen\\
+Onset and recovery scored separately & Drying is gradual but wetting is sudden (1-day change skewness $+$1.92), so the two events behave very differently\\
+256 km held-out blocks & Anomaly correlation halves at about 230 km\\
+52 km buffer & Removes the nearest neighbours; correlation is still 0.84 at that distance, so the real protection is that test months are never used for training\\
+Daily, 4 km & Sub-daily and sub-4 km detail is small compared with the signal being forecast\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ 6
+\section{The six forecasters}
+Each model is drawn in Section~8 of the report. In short:
+
+\begin{enumerate}
+\item \textbf{Persistence} copies today's value. It is the yardstick.
+\item \textbf{Damped persistence} shrinks today's anomaly towards the cell's mean. Two numbers per cell.
+\item \textbf{Gradient boosting} turns each cell's 21-day history into 26 summary features (recent values, averages, recent changes, days since rain, the anomaly and the cell's statistics) and fits one tree ensemble per lead time [6]. It is fast, needs no GPU and is easy to inspect.
+\item \textbf{Pixel LSTM} reads one cell's 21 days in order with a two-layer recurrent network [7] (55,427 parameters). Like gradient boosting, it never looks at neighbours.
+\item \textbf{U-Net CNN} looks at 256 km squares, with the 21 days stacked like image channels. It shrinks the map twice and rebuilds it [8] (475,075 parameters). It learns a correction to damped persistence.
+\item \textbf{ConvLSTM} also looks at 256 km squares, but steps through the days in order with a memory that is itself a map [9] (110,451 parameters). It also learns a correction to damped persistence.
+\end{enumerate}
+
+A useful way to explain the families: the first two are rules, the middle two read one cell's history, and the last two read whole neighbourhoods.
+
+% ================================================================ 7
+\section{Reading the results}
+\subsection{The main split}
+Trained on January to October, tested on November and December. Gradient boosting and the LSTM beat persistence by 10 to 14 percent at every lead time, with intervals above zero (Figure~\ref{fig:skill}). Damped persistence alone gains about 7 percent at 3 and 7 days, which is the realistic bar. The two spatial networks add little or lose skill, mainly because they forecast too dry: they learned on a summer of drying and were tested on an autumn of rewetting.
+
+\fig{fig4_skill_comparison.png}{1.0}{Pixel models beat persistence everywhere; the spatial networks are uncertain.}{Skill against persistence with 95 percent intervals for all land (left) and held-out regions (right).}{fig:skill}
+
+\subsection{Stress events}
+The ranking changes for wilting alerts. Gradient boosting is cautious: half its onset alarms are right, but it catches only one onset in six. The ConvLSTM catches 42 percent of onsets at a precision of 0.37. Which is better depends on whether false alarms or missed events cost more.
+
+\subsection{Robustness}
+Holding out each fifth of the country in turn shows that only gradient boosting beats persistence in every region (12.5 $\pm$ 2.3 percent at 7 days). Testing one month per season, with every season represented in training, lifts all four learned models to 14 to 19 percent and removes the spatial networks' drying bias. Figure~\ref{fig:synth} puts the three experiments side by side and is the best single slide for a summary.
+
+\fig{fig_synthesis.png}{0.8}{Gradient boosting is the only model that is accurate and stable in all three experiments.}{Skill against persistence at 7 days in the main split, the spatial cross-validation and the season-balanced split.}{fig:synth}
+
+% ================================================================ 8
+\section{What to claim and what not to claim}
+The findings are solid but modest, and overstating them is the quickest way to lose a technical audience. Table~\ref{tab:claims} gives safe wording.
+
+\begin{table}[H]\centering\small
+\caption{Safe statements and statements to avoid.}\label{tab:claims}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Say & Avoid\\
+\midrule
+Gradient boosting reduces squared error by about 12 percent relative to persistence & ``The model is 88 percent accurate'' or any accuracy percentage\\
+RMSE falls by about 6 percent (12 percent less squared error) & ``Error is cut by 12 percent'' without saying squared\\
+Skill holds in held-out regions and across five spatial folds & ``The model generalises to anywhere'' (only CONUS, only 2019 was tested)\\
+Spatial networks detect onset best but need all seasons in training & ``Deep learning failed'' or ``CNNs are better''\\
+R$^2$ is above 0.91 for every model, including persistence, so it is not used to rank models & Quoting R$^2$ as evidence of a good model\\
+Recovery after rain is not predictable without weather input & Implying the models forecast rainfall effects\\
+0.10 \mm\ is a fixed operational threshold & Calling it the permanent wilting point of every soil\\
+The work uses one year of a fused satellite product & Presenting the targets as ground truth measurements\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ 9
+\section{Questions you are likely to be asked}
+
+\begin{qa}{Twelve percent sounds small. Is it worth anything?}
+Against persistence, yes. Persistence is already very good for soil moisture (7-day RMSE 0.031 \mm), so every gain is hard won, and the bootstrap intervals show the gain is not chance. In weather and hydrology, skill of this size over persistence at a week is a meaningful result. The honest framing is ``modest but reliable''.
+\end{qa}
+
+\begin{qa}{Why not split the data randomly?}
+Neighbouring cells and consecutive days are nearly identical, so a random split puts near-copies of test data in the training set and inflates scores [10]. The project separates test months in time and test regions in space, with a buffer.
+\end{qa}
+
+\begin{qa}{Why did skill go up in the held-out regions instead of down?}
+Partly because the pixel models do not memorise places, so they transfer well. Partly because that particular set of regions is easier: damped persistence also jumps there. The five-fold cross-validation, which averages over all regions, gives the fairer figure of 12.5 percent.
+\end{qa}
+
+\begin{qa}{Why are the deep spatial models worse than gradient boosting?}
+With soil moisture as the only input, a cell's own history holds most of the signal; neighbours mainly share the same rain, which is not an input. The networks also have far fewer truly independent training examples, since crops overlap and anomalies are correlated over hundreds of kilometres. With all seasons in training they become competitive, so the issue is data, not architecture.
+\end{qa}
+
+\begin{qa}{Why no rainfall or weather data?}
+The project question was how far soil moisture alone can go, and STF-SSM does not include weather. The results show exactly where weather is needed: recovery after rain. Adding precipitation forecasts is the first recommended extension.
+\end{qa}
+
+\begin{qa}{Why only 2019? Why 4 km?}
+2019 was the year analysed in the earlier project stage, and a full year at 4 km fits on a laptop. The archive covers 2015 to 2023, so multi-year training is the natural next step. Section~4.5 of the report shows that variation inside a 4 km cell is only 17 percent of the variation between cells.
+\end{qa}
+
+\begin{qa}{Why is R$^2$ above 0.9 for everything?}
+Because R$^2$ mostly measures the permanent difference between the dry West and the wet East, which even persistence captures. That is why skill against persistence is the main score.
+\end{qa}
+
+\begin{qa}{Could the models be cheating through the data?}
+Several controls prevent it: statistics and normalisation use fitting months only, test months were scored once after every decision was made, model settings were chosen on separate validation months, and day of year is excluded. The one documented exposure is that the spatial networks can see held-out cells as input during the fitting months; they are never trained to predict them and never see the test months.
+\end{qa}
+
+\begin{qa}{How does this differ from the earlier descriptive report?}
+The earlier report described January to September 2019. This work covers the full year, verifies the file format, documents the 0.0 encoding, and adds forecasting, validation and uncertainty. Its seasonal statistics agree with the earlier report where the two overlap.
+\end{qa}
+
+\begin{qa}{Which model would you deploy?}
+Gradient boosting for a general advisory: it is the most stable, cheapest and easiest to explain. A ConvLSTM trained on several years, with weather input, is the candidate for early warning of wilting onset.
+\end{qa}
+
+% ================================================================ 10
+\section{Where everything is}
+The submission zip \texttt{SSD\_\allowbreak{}Forecast\_\allowbreak{}Final\_\allowbreak{}Submission.zip} (760 MB) and the folder \texttt{D:\textbackslash\allowbreak{}giospatical} contain the items in Table~\ref{tab:files}.
+
+\begin{table}[H]\centering\small
+\caption{Folder map.}\label{tab:files}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.38\linewidth}X}
+\toprule
+Path & Contents\\
+\midrule
+\texttt{finaldocumetation/\allowbreak{}} & Final report (PDF and LaTeX), this guide, and \texttt{figures/\allowbreak{}} with every image used\\
+\texttt{ssd\_\allowbreak{}forecast/\allowbreak{}README.md} & Technical summary of the pipeline and results\\
+\texttt{ssd\_\allowbreak{}forecast/\allowbreak{}ssd/\allowbreak{}} & Python package: \texttt{config} (paths, thresholds, splits), \texttt{datacube} (reads GeoTIFFs, builds the cube), \texttt{data} (dataset and splits), \texttt{features}, \texttt{baselines}, \texttt{models}, \texttt{train}, \texttt{evaluate}, \texttt{experiments} (spatial CV, seasonal split)\\
+\texttt{ssd\_\allowbreak{}forecast/\allowbreak{}notebooks/\allowbreak{}} & Eleven notebooks, run in numeric order (Section~11)\\
+\texttt{runs/\allowbreak{}<model>/\allowbreak{}} & For each of the six models: weights (\texttt{model.pt} or \texttt{gb\_\allowbreak{}models.joblib}), \texttt{config.json}, \texttt{history.csv}, test forecasts \texttt{pred\_\allowbreak{}test.npy}\\
+\texttt{runs/\allowbreak{}evaluation/\allowbreak{}} & \texttt{metrics\_\allowbreak{}test.csv}, \texttt{metrics\_\allowbreak{}summary.csv}, \texttt{bootstrap\_\allowbreak{}ci\_\allowbreak{}test.csv}\\
+\texttt{runs/\allowbreak{}robustness/\allowbreak{}} & Spatial cross-validation and season-balanced results\\
+\texttt{runs/\allowbreak{}analysis/\allowbreak{}} & Exploratory figures A01 to A13 and their tables\\
+\texttt{runs/\allowbreak{}figures/\allowbreak{}}, \texttt{runs/\allowbreak{}showcase/\allowbreak{}} & Evaluation and presentation figures; \texttt{key\_\allowbreak{}findings.md}\\
+\texttt{E:\textbackslash\allowbreak{}giospatical\textbackslash\allowbreak{}datasets\textbackslash\allowbreak{}USGS\textbackslash\allowbreak{}extracted\textbackslash\allowbreak{}2019} & Raw GeoTIFFs (about 157 GB, not in the zip)\\
+\texttt{E:\textbackslash\allowbreak{}...\textbackslash\allowbreak{}USGS\textbackslash\allowbreak{}cache\_\allowbreak{}v2} & The 4 km cube and 1 km statistics built by notebook 01 (not in the zip)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The files in the top level of \texttt{D:\textbackslash\allowbreak{}giospatical} such as \texttt{precompute.ipynb} and \texttt{analysis\_\allowbreak{}v2.ipynb} belong to the earlier descriptive stage, from before the 0.0 fix. They are kept for history and are not part of the final pipeline.
+
+% ================================================================ 11
+\section{How to run it}
+\subsection{Environment}
+Use the Jupyter kernel \texttt{.venv-notebook}, which has PyTorch with CUDA, scikit-learn, pandas, matplotlib and tifffile. Training uses the GPU automatically when one is found; check that the first cell of a training notebook prints \texttt{CUDA available: True}. Paths are set in \texttt{ssd/\allowbreak{}config.py} and can be overridden without editing code through the environment variables \texttt{SSD\_\allowbreak{}RAW\_\allowbreak{}DIR}, \texttt{SSD\_\allowbreak{}CUBE\_\allowbreak{}DIR} and \texttt{SSD\_\allowbreak{}RUN\_\allowbreak{}DIR}.
+
+\subsection{Order and timing}
+\begin{table}[H]\centering\small
+\caption{Notebooks in run order, with times on the RTX 4060 laptop.}\label{tab:run}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.27\linewidth}X>{\raggedright\arraybackslash}p{0.15\linewidth}}
+\toprule
+Notebook & What it does & Time\\
+\midrule
+01\_build\_datacube & Reads all 2,920 GeoTIFFs once and writes the cube; resumes by month & 20 to 40 min, once\\
+01b\_data\_analysis & Data checks and exploratory figures A01 to A13 & 5 to 10 min\\
+02\_dataset\_and\_splits & Builds the dataset, temporal and spatial splits & 1 min\\
+03\_baselines & Persistence, damped persistence, gradient boosting & 10 min\\
+04\_lstm, 05\_cnn, 06\_convlstm & Train the three networks, print architecture summaries & 10 to 15 min each\\
+07\_evaluation & Metrics, bootstrap intervals, evaluation figures & 5 min\\
+08\_results\_showcase & Presentation figures and key findings & 3 min\\
+09\_spatial\_cv & Five-fold spatial cross-validation & 2.5 h\\
+10\_seasonal\_split & Season-balanced split & 1.5 h\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Notebooks 03 to 06 have a \texttt{RETRAIN} switch at the top. \texttt{True} trains from scratch; \texttt{False} loads the saved models in \texttt{runs/\allowbreak{}} and reproduces every reported number in minutes. For a demonstration, set it to \texttt{False}. GPU training is not bit-for-bit repeatable, so retrained networks can differ from the reported values by a few points; gradient boosting reproduces exactly.
+
+\subsection{Habits that avoid trouble}
+\begin{itemize}
+\item Run one notebook at a time and shut down its kernel before starting the next. Several kernels at once exhaust the laptop's memory.
+\item Before reopening a notebook that was updated on disk, close its old browser tab without saving; otherwise Jupyter can write the old version back.
+\item Each notebook prints the \texttt{ssd} package version (1.4.4) in its first cell. If it shows an older version, restart the kernel.
+\end{itemize}
+
+% ================================================================ 12
+\section{Troubleshooting}
+\begin{table}[H]\centering\small
+\caption{Common problems and fixes.}\label{tab:trouble}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.36\linewidth}X}
+\toprule
+Symptom & Fix\\
+\midrule
+\texttt{ImportError} on \texttt{rasterio} mentioning an application control policy & Windows is blocking the GDAL library. The code falls back to \texttt{tifffile} automatically; only notebook 01 needs to read GeoTIFFs at all, and only once\\
+\texttt{MemoryError} or a paging-file error & Close other kernels and notebooks; run one at a time\\
+\texttt{CUDA available: False} & The kernel has a CPU-only PyTorch; reinstall the CUDA build in \texttt{.venv-notebook}\\
+A notebook reports that the cube is missing & Run notebook 01, or point \texttt{SSD\_\allowbreak{}CUBE\_\allowbreak{}DIR} at the existing \texttt{cache\_\allowbreak{}v2} folder\\
+A notebook starts from saved results when a clean run was wanted & Set \texttt{RETRAIN = True}, or delete the model's folder in \texttt{runs/\allowbreak{}}\\
+Results differ slightly from the report & Expected for retrained networks (Section~11.2); use \texttt{RETRAIN = False} to reproduce exactly\\
+Old code runs after an update & Restart the kernel; check the printed package version\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ 13
+\section{Extending the work}
+The report's conclusions point to four extensions, listed in order of expected payoff.
+\begin{enumerate}
+\item \textbf{Add precipitation.} Daily precipitation, observed for the input window and forecast for the lead time, would target the weakest case, recovery after rain. In the code, new dynamic inputs are added in \texttt{ssd/\allowbreak{}features.py} (for gradient boosting and the LSTM) and as extra channels in \texttt{ssd/\allowbreak{}train.py} (for the spatial networks).
+\item \textbf{Use several years.} STF-SSM covers 2015 to 2023 [1]. Setting \texttt{YEAR} in \texttt{ssd/\allowbreak{}config.py} and rerunning notebook 01 per year builds more cubes; training on several years and testing on a held-out year removes the season mismatch.
+\item \textbf{Probabilistic forecasts.} Quantile loss for gradient boosting, or ensembles of the networks, would give a likelihood of wilting rather than a yes or no.
+\item \textbf{Root-zone moisture and crop yield.} Linking the forecasts to root-zone products and to county crop yields would connect the work to the compound drought and heat questions the project started from.
+\end{enumerate}
+
+% ================================================================ 14
+\section{A suggested talk outline}
+A twelve-slide talk of about fifteen minutes can follow Table~\ref{tab:slides}; every figure named is in \texttt{finaldocumetation/\allowbreak{}figures}.
+
+\begin{table}[H]\centering\small
+\caption{Slide outline.}\label{tab:slides}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.05\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}X}
+\toprule
+\# & Slide & Figure and message\\
+\midrule
+1 & Question & ``Can we forecast soil moisture and wilting a week ahead?''\\
+2 & Why it matters & Irrigation and drought advisories need the future, not the present\\
+3 & Data & \texttt{fig1\_\allowbreak{}problem.png}: one year, whole country, wilting spreads in summer\\
+4 & The data trap & \texttt{A02\_\allowbreak{}nodata\_\allowbreak{}encoding.png}, \texttt{A03\_\allowbreak{}naive\_\allowbreak{}vs\_\allowbreak{}corrected.png}: 44 versus 5 percent\\
+5 & What the data told us & \texttt{A09\_\allowbreak{}autocorrelation.png}, \texttt{A12\_\allowbreak{}spatial\_\allowbreak{}correlation.png}: memory and distance set the design\\
+6 & Workflow & \texttt{workflow.png}\\
+7 & Fair testing & \texttt{splits.png}: unseen months and unseen regions\\
+8 & Models & \texttt{fig3\_\allowbreak{}how\_\allowbreak{}models\_\allowbreak{}work.png}, then one architecture figure if asked\\
+9 & Main result & \texttt{fig4\_\allowbreak{}skill\_\allowbreak{}comparison.png}: 10 to 14 percent over persistence\\
+10 & Alerts & \texttt{fig8\_\allowbreak{}case\_\allowbreak{}day\_\allowbreak{}onset.png}: cautious versus eager models\\
+11 & Robustness & \texttt{fig\_\allowbreak{}synthesis.png}: gradient boosting is stable in all three tests\\
+12 & Limits and next steps & No weather input, one year; add rainfall, more years\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ================================================================ references
+\section*{References}
+\addcontentsline{toc}{section}{References}
+\begin{enumerate}[label={[\arabic*]},leftmargin=2.2em,itemsep=2pt]\small
+\item H. Yang, J. Yang, and T. E. Ochsner, ``Data release for a 3-hour, 1-km surface soil moisture dataset for the contiguous United States from 2015 to 2023,'' U.S. Geological Survey data release, 2025, doi:10.5066/P13CCN69.
+\item A. H. Murphy, ``Skill scores based on the mean square error and their relationships to the correlation coefficient,'' \textit{Monthly Weather Review}, vol. 116, no. 12, pp. 2417 to 2424, 1988.
+\item D. Entekhabi, R. H. Reichle, R. D. Koster, and W. T. Crow, ``Performance metrics for soil moisture retrievals and application requirements,'' \textit{Journal of Hydrometeorology}, vol. 11, no. 3, pp. 832 to 840, 2010.
+\item H. R. K\"unsch, ``The jackknife and the bootstrap for general stationary observations,'' \textit{Annals of Statistics}, vol. 17, no. 3, pp. 1217 to 1241, 1989.
+\item R. G. Allen, L. S. Pereira, D. Raes, and M. Smith, ``Crop evapotranspiration: guidelines for computing crop water requirements,'' FAO Irrigation and Drainage Paper 56, FAO, Rome, 1998.
+\item J. H. Friedman, ``Greedy function approximation: a gradient boosting machine,'' \textit{Annals of Statistics}, vol. 29, no. 5, pp. 1189 to 1232, 2001.
+\item S. Hochreiter and J. Schmidhuber, ``Long short-term memory,'' \textit{Neural Computation}, vol. 9, no. 8, pp. 1735 to 1780, 1997.
+\item O. Ronneberger, P. Fischer, and T. Brox, ``U-Net: convolutional networks for biomedical image segmentation,'' in \textit{MICCAI}, LNCS 9351, pp. 234 to 241, 2015.
+\item X. Shi et al., ``Convolutional LSTM network: a machine learning approach for precipitation nowcasting,'' in \textit{Advances in Neural Information Processing Systems 28}, 2015.
+\item D. R. Roberts et al., ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \textit{Ecography}, vol. 40, no. 8, pp. 913 to 929, 2017.
+\end{enumerate}
+
+\end{document}

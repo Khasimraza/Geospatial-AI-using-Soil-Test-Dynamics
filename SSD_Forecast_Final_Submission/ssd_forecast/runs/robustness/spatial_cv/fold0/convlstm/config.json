@@ -1,0 +1,15 @@
+{
+ "model": "convlstm",
+ "patch": 64,
+ "samples_per_epoch": 6000,
+ "n_val": 1200,
+ "batch": 8,
+ "lr": 0.0002,
+ "weight_decay": 0.0001,
+ "max_epochs": 25,
+ "patience": 6,
+ "refit": true,
+ "target": "damped",
+ "best_epoch": 9,
+ "params": 110451
+}
